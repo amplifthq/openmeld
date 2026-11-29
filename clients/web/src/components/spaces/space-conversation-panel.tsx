@@ -75,12 +75,7 @@ import {
 } from "#/lib/spaces/timeline";
 import type { WakeFailureTargetContext } from "#/lib/spaces/wake-failure-display";
 import {
-	buildWakeProblemSourceSignalIds,
-	resolveSpaceMessageWakeProgressState,
-} from "#/lib/spaces/wake-progress-presentation";
-import {
 	buildSpaceWakeOutcomeIndex,
-	resolveSpaceMessageWakeStopTarget,
 	type SpaceWakeOutcomeIndex,
 	type SpaceWakeStopRequestStatus,
 } from "#/lib/spaces/wake-stop-target";
@@ -151,13 +146,11 @@ import {
 	SpaceDeviceWaitOutcomeScope,
 } from "./space-device-wait-outcome";
 import type { SpaceExecutionRecoveryHandler } from "./space-execution-recovery-actions";
-import type { SpaceGraphFocusRequest } from "./space-graph";
 import { buildSpaceGraphPresentation } from "./space-graph-presentation";
 import { SpaceHistoryJumpControl } from "./space-history-jump-control";
 import { SpaceHistoryRail } from "./space-history-rail";
 import { SpaceInputQueue } from "./space-input-queue";
 import { SPACE_MESSAGE_ROW_LAYOUT_CLASS } from "./space-message-bubble-style";
-import { SpaceMessageDetailsDrawer } from "./space-message-details-drawer";
 import {
 	SpaceMessageEditingScope,
 	useOptimisticSpaceMessages,
@@ -169,9 +162,7 @@ import {
 import type { SpaceMessageReferencesById } from "./space-message-reference";
 import {
 	buildThreadSignalIds,
-	readMessageDetailsProgressEntries,
 	resolveCenterAgentComputerSetupContext,
-	resolveReplyItemsForMessage,
 	SpaceMessageRun,
 } from "./space-message-run";
 import {
@@ -404,16 +395,6 @@ function resolveSpaceSetupGuidanceSlots(input: {
 	};
 }
 
-function resolveWritableSpaceAction<T>(
-	isReadOnly: boolean,
-	action: T | undefined
-): T | undefined {
-	if (isReadOnly) {
-		return undefined;
-	}
-	return action;
-}
-
 /** Live request previews belong after the newest loaded message only. */
 function showsLatestConversation(input: {
 	historyIsPending?: boolean;
@@ -551,24 +532,15 @@ function SpaceConversationPanelContent(
 		composerTargetName,
 		conversationTopOverlayElement,
 		entries,
-		isReadOnly,
 		loadedMainTimelineSignalIds,
 		mainTimelineItems,
-		messageDetailsItem,
-		messageDetailsProgressEntries,
-		messageDetailsReplyItems,
-		messageDetailsWakeStopTarget,
 		onOpenThread,
-		onViewMessageInGraph,
 		profilePresentationsById,
 		setConversationTopOverlayElement,
-		setMessageDetailsItem,
 		showComposer,
 		spaceGraph,
-		spaceGraphFocusRequest,
 		spaceGraphLayout,
 		threadsByRootSignalId,
-		wakeStopTargetLabelsByProfileId,
 	} = presentation;
 	useSpaceConversationOpenPaint({
 		spaceId: input.spaceId,
@@ -724,11 +696,11 @@ function SpaceConversationPanelContent(
 					spaceGraph ? (
 						<Suspense fallback={<SpaceGraphSkeleton />}>
 							<SpaceGraph
-								focusRequest={spaceGraphFocusRequest}
 								graph={spaceGraph}
 								hasEarlierHistory={input.hasEarlierHistory}
 								isLoadingEarlierHistory={input.isLoadingEarlierHistory}
 								nodePositions={spaceGraphLayout.nodePositions}
+								onJumpToMessageFromGraph={(item) => onJumpToMessage(item.id)}
 								onLoadEarlierHistory={() => {
 									loadEarlierHistory().catch((error) => {
 										console.error(
@@ -738,7 +710,6 @@ function SpaceConversationPanelContent(
 									});
 								}}
 								onNodePositionChange={spaceGraphLayout.onNodePositionChange}
-								onOpenMessageDetails={setMessageDetailsItem}
 								onResetNodePositions={spaceGraphLayout.onResetNodePositions}
 							/>
 						</Suspense>
@@ -920,46 +891,6 @@ function SpaceConversationPanelContent(
 					submitComposer={submitComposer}
 				/>
 			) : null}
-			{messageDetailsItem && input.spaceId ? (
-				<SpaceMessageDetailsDrawer
-					agentRecoveryPlansByProfileId={input.agentRecoveryPlansByProfileId}
-					canJumpToMessage={(signalId) =>
-						loadedMainTimelineSignalIds.has(signalId)
-					}
-					canStartNewTask={canSendMessage}
-					isAgentRecoveryPending={input.isAgentRecoveryPending}
-					isPersonalContext={input.isPersonalContext}
-					item={messageDetailsItem}
-					onAgentRecoveryAction={input.onAgentRecoveryAction}
-					onJumpToMessage={onJumpToMessage}
-					onOpenChange={(open) => {
-						if (!open) {
-							setMessageDetailsItem(null);
-						}
-					}}
-					onRecoverExecution={resolveWritableSpaceAction(
-						isReadOnly,
-						input.onRecoverExecution
-					)}
-					onViewInGraph={onViewMessageInGraph}
-					onWakeStopRequest={input.onWakeStopRequest}
-					open={true}
-					openMeldProfileId={input.selfProfileId}
-					orgSlug={input.orgSlug}
-					prepareSetupHref={input.prepareSetupHref}
-					profilePresentationsById={profilePresentationsById}
-					replyItems={messageDetailsReplyItems}
-					spaceId={input.spaceId}
-					spaceReferencesById={input.spaceReferencesById}
-					targetProfileDisplayNamesByProfileId={wakeStopTargetLabelsByProfileId}
-					wakeFailureTargetContextsByProfileId={
-						input.wakeFailureTargetContextsByProfileId
-					}
-					wakeIssueEntries={messageDetailsProgressEntries.issueEntries}
-					wakeProgressEntries={messageDetailsProgressEntries.thinkingEntries}
-					wakeStopTarget={messageDetailsWakeStopTarget}
-				/>
-			) : null}
 		</section>
 	);
 }
@@ -1050,14 +981,11 @@ function renderPanelConversationBody(input: {
 		onCreateThread: presentation.onCreateThread,
 		onJumpToDate: panel.onJumpToDate,
 		onJumpToMessage: navigation.onJumpToMessage,
-		onOpenMessageDetails: presentation.setMessageDetailsItem,
 		onOpenThread: navigation.onOpenThread,
 		onOpenSpaceFile: panel.onOpenSpaceFile,
 		onAddMessageToTasks: panel.onAddMessageToTasks,
 		onReplyToMessage: presentation.onReplyToMessage,
-		onRecoverExecution: presentation.messageDetailsItem
-			? undefined
-			: panel.onRecoverExecution,
+		onRecoverExecution: panel.onRecoverExecution,
 		onSendStarterPrompt: panel.onSendStarterPrompt,
 		onDraftStarterPrompt: (prompt: string) => {
 			const text = panel.composerText
@@ -1080,6 +1008,7 @@ function renderPanelConversationBody(input: {
 		profileEntriesById: presentation.profileEntriesById,
 		profilePresentationsById: presentation.profilePresentationsById,
 		readOnly: presentation.isReadOnly,
+		canHandOff: presentation.canSendMessage,
 		showCenterAgentStarterActions:
 			presentation.messageStateTuningVisibility.showCenterAgentStarterActions,
 		showStarterComputerSetup: presentation.starterComputerSetupOpen,
@@ -1108,7 +1037,6 @@ function renderPanelConversationBody(input: {
 			presentation.threadWakeProgressByRootSignalId,
 		wakeFailureTargetContextsByProfileId:
 			panel.wakeFailureTargetContextsByProfileId,
-		wakeProblemSourceSignalIds: presentation.wakeProblemSourceSignalIds,
 		wakeStopRequestStatusBySelectorKey:
 			panel.wakeStopRequestStatusBySelectorKey,
 		wakeStopTargetLabelsByProfileId:
@@ -1137,11 +1065,6 @@ function useSpaceConversationPresentationController(
 	});
 	const [conversationTopOverlayElement, setConversationTopOverlayElement] =
 		useState<HTMLDivElement | null>(null);
-	const graphFocusRequestIdRef = useRef(0);
-	const [messageDetailsItem, setMessageDetailsItem] =
-		useState<SpaceTimelineItem | null>(null);
-	const [spaceGraphFocusRequest, setSpaceGraphFocusRequest] =
-		useState<SpaceGraphFocusRequest | null>(null);
 	const spaceGraphLayout = useSpaceGraphLayout(input.spaceId);
 	const [starterComputerSetupOpen, setStarterComputerSetupOpen] =
 		useState(false);
@@ -1297,14 +1220,6 @@ function useSpaceConversationPresentationController(
 	const onCreateThread = useLatestCallback(input.onCreateThread);
 	const onOpenThread = useLatestCallback(input.onOpenThread);
 	const onReplyToMessage = useLatestCallback(input.onReplyToMessage);
-	const onViewMessageInGraph = useLatestCallback((signalId: string) => {
-		graphFocusRequestIdRef.current += 1;
-		setSpaceGraphFocusRequest({
-			requestId: graphFocusRequestIdRef.current,
-			signalId,
-		});
-		input.onSpaceViewChange("graph");
-	});
 	const onWakeStopRequest = useLatestCallback(
 		input.onWakeStopRequest ?? UNAVAILABLE_SPACE_WAKE_STOP_REQUEST
 	);
@@ -1362,71 +1277,10 @@ function useSpaceConversationPresentationController(
 		() => new Set(mainTimelineItems.map((item) => item.id)),
 		[mainTimelineItems]
 	);
-	const wakeProblemSourceSignalIds = useMemo(
-		() =>
-			buildWakeProblemSourceSignalIds({
-				items: mainTimelineItems,
-				wakeProgressItems: mainActivityItems,
-			}),
-		[mainTimelineItems, mainActivityItems]
-	);
 	const anchoredOutcomeNoticesBySourceSignalId = useMemo(
 		() => buildAnchoredSpaceOutcomeNoticesBySourceSignalId(mainTimelineItems),
 		[mainTimelineItems]
 	);
-	const messageDetailsWakeProgressState = useMemo(
-		() =>
-			messageDetailsItem
-				? resolveSpaceMessageWakeProgressState({
-						agentRecoveryPlansByProfileId: input.agentRecoveryPlansByProfileId,
-						isPersonalContext: input.isPersonalContext === true,
-						item: messageDetailsItem,
-						items: mainActivityItems,
-						timelineItems: mainTimelineItems,
-						wakeOutcomeIndex,
-						wakeFailureTargetContextsByProfileId:
-							input.wakeFailureTargetContextsByProfileId,
-					})
-				: null,
-		[
-			input.agentRecoveryPlansByProfileId,
-			mainActivityItems,
-			input.isPersonalContext,
-			input.wakeFailureTargetContextsByProfileId,
-			mainTimelineItems,
-			messageDetailsItem,
-			wakeOutcomeIndex,
-		]
-	);
-	const messageDetailsProgressEntries = readMessageDetailsProgressEntries(
-		messageDetailsWakeProgressState
-	);
-	const messageDetailsWakeStopTarget = useMemo(
-		() =>
-			messageDetailsItem
-				? resolveSpaceMessageWakeStopTarget({
-						item: messageDetailsItem,
-						stopRequestStatusBySelectorKey:
-							input.wakeStopRequestStatusBySelectorKey,
-						timelineItems: mainTimelineItems,
-						wakeOutcomeIndex,
-						wakeProgressItems: mainActivityItems,
-					})
-				: null,
-		[
-			mainActivityItems,
-			input.wakeStopRequestStatusBySelectorKey,
-			mainTimelineItems,
-			messageDetailsItem,
-			wakeOutcomeIndex,
-		]
-	);
-	const messageDetailsReplyItems = messageDetailsItem
-		? resolveReplyItemsForMessage({
-				item: messageDetailsItem,
-				timelineItems: mainTimelineItems,
-			})
-		: [];
 
 	return {
 		anchoredOutcomeNoticesBySourceSignalId,
@@ -1441,25 +1295,18 @@ function useSpaceConversationPresentationController(
 		loadedMainTimelineSignalIds,
 		mainTimelineItems,
 		mainActivityItems,
-		messageDetailsItem,
-		messageDetailsProgressEntries,
-		messageDetailsReplyItems,
-		messageDetailsWakeStopTarget,
 		messageStateTuningVisibility,
 		onAgentRecoveryAction,
 		onCreateThread,
 		onOpenThread,
 		onReplyToMessage,
-		onViewMessageInGraph,
 		onWakeStopRequest,
 		profileEntriesById,
 		profilePresentationsById,
 		setConversationTopOverlayElement,
-		setMessageDetailsItem,
 		setStarterComputerSetupOpen,
 		showComposer,
 		spaceGraph,
-		spaceGraphFocusRequest,
 		spaceGraphLayout,
 		starterComputerSetupOpen,
 		threadPreviewByThreadId,
@@ -1467,7 +1314,6 @@ function useSpaceConversationPresentationController(
 		threadWakeProgressByRootSignalId,
 		threadsByRootSignalId,
 		wakeOutcomeIndex,
-		wakeProblemSourceSignalIds,
 		wakeStopTargetLabelsByProfileId,
 	};
 }
@@ -2466,7 +2312,6 @@ function renderConversationBody(input: {
 	onCreateThread: (input: { rootSignalId: string }) => Promise<void>;
 	onJumpToDate?: (date: Date) => Promise<string | null>;
 	onJumpToMessage: (signalId: string) => void;
-	onOpenMessageDetails: (item: SpaceTimelineItem) => void;
 	onOpenThread: (threadId: string) => void;
 	onOpenSpaceFile: (fileId: string, revision: number) => void;
 	onAddMessageToTasks?: (
@@ -2488,6 +2333,7 @@ function renderConversationBody(input: {
 		SpaceCollaborationProfilePresentation
 	>;
 	readOnly: boolean;
+	canHandOff: boolean;
 	showCenterAgentStarterActions: boolean;
 	showStarterComputerSetup: boolean;
 	registerMessageElement: (
@@ -2514,7 +2360,6 @@ function renderConversationBody(input: {
 		string,
 		WakeFailureTargetContext
 	>;
-	wakeProblemSourceSignalIds: ReadonlySet<string>;
 	wakeStopRequestStatusBySelectorKey?: ReadonlyMap<
 		string,
 		SpaceWakeStopRequestStatus
@@ -2700,7 +2545,6 @@ function renderConversationBody(input: {
 								highlightedSignalId={input.highlightedSignalId}
 								isPersonalContext={input.isPersonalContext === true}
 								item={entry.item}
-								onOpenMessageDetails={input.onOpenMessageDetails}
 								orgSlug={input.orgSlug}
 								prepareSetupHref={input.prepareSetupHref}
 								profileEntriesById={input.profileEntriesById}
@@ -2727,6 +2571,7 @@ function renderConversationBody(input: {
 						anchoredOutcomeNoticesBySourceSignalId={
 							input.anchoredOutcomeNoticesBySourceSignalId
 						}
+						canHandOff={input.canHandOff}
 						centerAgentProfileId={input.centerAgentProfileId}
 						currentOwnerUserId={input.currentOwnerUserId}
 						ephemeralActivityItems={input.ephemeralActivityItems}
@@ -2746,7 +2591,6 @@ function renderConversationBody(input: {
 						onAgentInteractionResponse={input.onAgentInteractionResponse}
 						onCreateThread={input.onCreateThread}
 						onJumpToMessage={input.onJumpToMessage}
-						onOpenMessageDetails={input.onOpenMessageDetails}
 						onOpenSpaceFile={input.onOpenSpaceFile}
 						onOpenThread={input.onOpenThread}
 						onRecoverExecution={input.onRecoverExecution}
@@ -2780,7 +2624,6 @@ function renderConversationBody(input: {
 							input.wakeFailureTargetContextsByProfileId
 						}
 						wakeOutcomeIndex={input.wakeOutcomeIndex}
-						wakeProblemSourceSignalIds={input.wakeProblemSourceSignalIds}
 						wakeStopRequestStatusBySelectorKey={
 							input.wakeStopRequestStatusBySelectorKey
 						}
@@ -2938,7 +2781,6 @@ function SystemEventRow(input: {
 	highlightedSignalId: string | null;
 	isPersonalContext: boolean;
 	item: SpaceTimelineItem;
-	onOpenMessageDetails: (item: SpaceTimelineItem) => void;
 	orgSlug?: string;
 	prepareSetupHref?: string;
 	profileEntriesById: ReadonlyMap<string, SpaceMemberDirectoryEntry>;
@@ -2974,9 +2816,6 @@ function SystemEventRow(input: {
 				tabIndex={-1}
 			>
 				<SpaceOutcomeRow
-					onOpenDetails={
-						input.readOnly ? null : () => input.onOpenMessageDetails(input.item)
-					}
 					spaceReferencesById={input.spaceReferencesById}
 					text={input.item.text}
 					tone={resolveSpaceOutcomeRowTone({
@@ -3011,47 +2850,20 @@ function SystemEventRow(input: {
 
 	return (
 		<div className="flex w-full justify-center">
-			{input.readOnly ? (
-				<Marker
-					className={markerClassName}
-					data-highlighted={
-						input.highlightedSignalId === input.item.id ? "true" : undefined
-					}
-					data-history-signal-id={getSpaceConversationHistorySignalId(
-						input.item
-					)}
-					data-signal-id={input.item.id}
-					ref={(element) => {
-						input.registerMessageElement(input.item.id, element);
-					}}
-					variant="separator"
-				>
-					{markerContent}
-				</Marker>
-			) : (
-				<Marker
-					aria-label="Message details"
-					className={cn(
-						markerClassName,
-						"cursor-pointer appearance-none border-0 bg-transparent text-inherit focus-visible:rounded-md focus-visible:bg-muted/40 focus-visible:outline-none"
-					)}
-					data-highlighted={
-						input.highlightedSignalId === input.item.id ? "true" : undefined
-					}
-					data-history-signal-id={getSpaceConversationHistorySignalId(
-						input.item
-					)}
-					data-signal-id={input.item.id}
-					onClick={() => input.onOpenMessageDetails(input.item)}
-					ref={(element) => {
-						input.registerMessageElement(input.item.id, element);
-					}}
-					render={<button type="button" />}
-					variant="separator"
-				>
-					{markerContent}
-				</Marker>
-			)}
+			<Marker
+				className={markerClassName}
+				data-highlighted={
+					input.highlightedSignalId === input.item.id ? "true" : undefined
+				}
+				data-history-signal-id={getSpaceConversationHistorySignalId(input.item)}
+				data-signal-id={input.item.id}
+				ref={(element) => {
+					input.registerMessageElement(input.item.id, element);
+				}}
+				variant="separator"
+			>
+				{markerContent}
+			</Marker>
 		</div>
 	);
 }

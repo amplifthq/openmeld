@@ -1,5 +1,4 @@
 import { cn } from "@openmeld/ui/lib/utils";
-import { APP_MOBILE_TOUCH_TARGET_CLASS_NAME } from "#/components/app/app-touch-target";
 import {
 	isSpaceOutcomeNoticeItem,
 	type SpaceTimelineItem,
@@ -29,7 +28,7 @@ import {
 // A request-level Wake outcome (terminal_failure or wake_stopped) is compact
 // and always visible. Reuse the shared system divider. Only Core-authorized recovery may add an
 // execution action; starting another Wake belongs to the ordinary composer.
-// Full reason and diagnostics remain in Message details.
+// Keep the published explanation in the conversation.
 /**
  * Resolves the outcome row's optional recovery action from the notice's
  * `reasonCode`, reusing the same shared public-failure-recovery mapping the
@@ -80,7 +79,6 @@ function renderSpaceOutcomeAction(input: {
 
 export function SpaceOutcomeRow(input: {
 	className?: string;
-	onOpenDetails: (() => void) | null;
 	onRecoverExecution?: SpaceExecutionRecoveryHandler;
 	recoveryRequest?: SpaceExecutionRecoveryRequest | null;
 	spaceReferencesById?: SpaceMessageReferencesById;
@@ -100,27 +98,10 @@ export function SpaceOutcomeRow(input: {
 			variant="separator"
 		>
 			<MarkerContent className="flex max-w-[calc(100%-4rem)] flex-wrap items-center justify-center gap-x-2 gap-y-1 text-center text-[13px] leading-5">
-				{input.onOpenDetails ? (
-					<button
-						aria-label="Open message details"
-						className={cn(
-							APP_MOBILE_TOUCH_TARGET_CLASS_NAME,
-							"min-w-0 text-center hover:underline focus-visible:outline focus-visible:outline-1 focus-visible:outline-ring focus-visible:outline-offset-2"
-						)}
-						onClick={input.onOpenDetails}
-						type="button"
-					>
-						<SpaceMessageReferenceText
-							referencesById={spaceReferencesById}
-							text={input.text}
-						/>
-					</button>
-				) : (
-					<SpaceMessageReferenceText
-						referencesById={spaceReferencesById}
-						text={input.text}
-					/>
-				)}
+				<SpaceMessageReferenceText
+					referencesById={spaceReferencesById}
+					text={input.text}
+				/>
 				{input.tone !== "muted" && renderSpaceOutcomeAction(input)}
 			</MarkerContent>
 		</Marker>
@@ -164,14 +145,8 @@ export type AnchoredOutcomeRowGroup = {
 // one of the two.
 export function visibleAnchoredOutcomeNotices(input: {
 	notices: readonly SpaceTimelineItem[];
-	readOnly: boolean;
 }) {
-	// Observers cannot open Message details, so retain the published explanation.
-	return input.notices.filter(
-		(notice) =>
-			isSpaceOutcomeNoticeItem(notice) &&
-			(input.readOnly || notice.systemNoticeType !== "terminal_failure")
-	);
+	return input.notices.filter(isSpaceOutcomeNoticeItem);
 }
 
 export function groupAnchoredOutcomeNotices(
@@ -212,19 +187,18 @@ export function groupAnchoredOutcomeNotices(
 	return groups;
 }
 
-// A terminal failure inside a message bubble is only a pointer to Message
-// details. Keep it calm and consistent: name the Agent that could not reply,
-// and surface a known quota limit inline. Recovery guidance and diagnostics stay
-// in Message details. Wake stops are not failures, so their existing outcome copy remains
-// visible. `resolveTargetLabel` is a callback because the main conversation and
-// Thread callers resolve member names from different projections.
+// Show a single outcome’s published explanation where the run happened.
 export function resolveGroupedOutcomeRowText(input: {
 	notices: readonly SpaceTimelineItem[];
 	readOnly?: boolean;
 	resolveTargetLabel: (targetProfileId: string) => string | null;
 	tone: SpaceOutcomeRowTone;
 }): string {
-	if (input.readOnly && input.notices.length === 1) {
+	if (
+		input.notices.length === 1 &&
+		(input.readOnly ||
+			input.notices[0]?.systemNoticeType === "terminal_failure")
+	) {
 		return input.notices[0]?.text ?? "";
 	}
 	if (input.tone !== "muted") {

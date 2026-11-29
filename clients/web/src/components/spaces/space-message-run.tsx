@@ -20,7 +20,7 @@ import { FluidContextMenuScope } from "@openmeld/ui/fluid/context-menu";
 import { cn } from "@openmeld/ui/lib/utils";
 import { ChatCircleIcon } from "@phosphor-icons/react";
 import { useQueryClient } from "@tanstack/react-query";
-import { memo, type ReactNode, useRef } from "react";
+import { memo, type ReactNode, useRef, useState } from "react";
 import { RemoteAgentIndicator } from "#/components/agents/remote-agent-indicator";
 import { useMemberAgentProfileDisplayName } from "#/components/member-agents/use-member-agent-profile-display-name";
 import { getSpaceConversationHistorySignalId } from "#/lib/space-conversation-position";
@@ -35,7 +35,6 @@ import { isSpaceMessageAgentWorking } from "#/lib/spaces/message-state";
 import type { SpaceConversationBubbleRun } from "#/lib/spaces/presentation";
 import {
 	buildSpaceTimelineItems,
-	resolveRecordedSpaceMessageDetailsItem,
 	resolveSpaceConversationItemKey,
 	type SpaceTimelineItem,
 } from "#/lib/spaces/timeline";
@@ -94,7 +93,6 @@ import {
 import { SpaceMessageDelegationSummary } from "./space-message-delegation-summary";
 import {
 	resolveSpaceMessageFooterAddressingTargets,
-	resolveSpaceMessageFooterFailureSummary,
 	SpaceMessageFooter,
 } from "./space-message-footer";
 import { SpaceMessageInteractionSource } from "./space-message-interaction-source";
@@ -134,6 +132,7 @@ import {
 	type SpaceWakeStopRequestHandler,
 	shouldRenderSpaceWakeStopControl,
 } from "./space-wake-stop-control";
+import { SpaceWorkHandoffAction } from "./space-work-handoff";
 import { useSpaceProfileDetailsPopover } from "./use-space-profile-details-popover";
 
 type SpaceMessageRunInput = {
@@ -168,8 +167,8 @@ type SpaceMessageRunInput = {
 	modelCatalog: ModelCatalog | null;
 	onAgentInteractionResponse?: SpaceAgentInteractionResponseHandler;
 	onCreateThread?: (input: { rootSignalId: string }) => Promise<void>;
+
 	onJumpToMessage: (signalId: string) => void;
-	onOpenMessageDetails: (item: SpaceTimelineItem) => void;
 	onOpenThread?: (threadId: string) => void;
 	onOpenSpaceFile: (fileId: string, revision: number) => void;
 	onAddMessageToTasks?: (
@@ -188,6 +187,7 @@ type SpaceMessageRunInput = {
 		SpaceCollaborationProfilePresentation
 	>;
 	readOnly: boolean;
+	canHandOff?: boolean;
 	registerMessageElement: (
 		signalId: string,
 		element: HTMLElement | null
@@ -212,7 +212,6 @@ type SpaceMessageRunInput = {
 		string,
 		WakeFailureTargetContext
 	>;
-	wakeProblemSourceSignalIds: ReadonlySet<string>;
 	wakeStopRequestStatusBySelectorKey?: ReadonlyMap<
 		string,
 		SpaceWakeStopRequestStatus
@@ -223,6 +222,7 @@ type SpaceMessageRunInput = {
 export const SpaceMessageRun = memo(function SpaceMessageRun(
 	input: SpaceMessageRunInput
 ) {
+	const [handoffSignalId, setHandoffSignalId] = useState<string | null>(null);
 	const messageAlign = resolveSpaceMessageDirectionalAlign(input.run.isSelf);
 	const selfMessageContentLayoutClassName =
 		resolveSpaceMessageContentLayoutClassName({ isSelf: input.run.isSelf });
@@ -330,18 +330,10 @@ export const SpaceMessageRun = memo(function SpaceMessageRun(
 					wakeProgressState,
 					wakeStopTargets,
 				});
-				const hasWakeProblem =
-					wakeProgressState.hasProblem ||
-					input.wakeProblemSourceSignalIds.has(item.id);
 				const isHighlighted = input.highlightedSignalId === item.id;
 				const canUseMessageActions = canUseTimelineItemActions({
 					item,
 					readOnly: input.readOnly,
-				});
-				const messageDetailsItem = resolveConversationMessageDetailsItem({
-					item,
-					readOnly: input.readOnly,
-					timelineItems: input.timelineItems,
 				});
 				const isActiveWakeSource = hasActiveWakeReplyForSource({
 					item,
@@ -501,22 +493,31 @@ export const SpaceMessageRun = memo(function SpaceMessageRun(
 													</Bubble>
 													{input.messageFootersBySignalId?.get(item.id) ?? null}
 													{rowProgressStatus}
+													{renderMessageHandoff({
+														input,
+														item,
+														selectedSignalId: handoffSignalId,
+														onDismiss: () => setHandoffSignalId(null),
+													})}
 													{renderConversationMessageFooter({
 														anchoredOutcomeNotices,
 														canUseMessageActions,
-														hasWakeProblem,
 														isDirectMessage: input.isDirectMessage,
 														isCreatingThread: input.isCreatingThread,
 														item,
 														messageAlign,
-														messageDetailsItem,
 														onCreateThread: input.onCreateThread,
-														onOpenMessageDetails: input.onOpenMessageDetails,
+														onHandOff: resolveMessageHandoffAction({
+															input,
+															item,
+															canUseMessageActions,
+															onSelect: () => setHandoffSignalId(item.id),
+														}),
 														onOpenThread: input.onOpenThread,
 														onAddMessageToTasks: input.onAddMessageToTasks,
 														onReplyToMessage: input.onReplyToMessage,
 														orgSlug: input.orgSlug,
-														profileEntriesById: input.profileEntriesById,
+
 														profilePresentationsById:
 															input.profilePresentationsById,
 														selfProfileId: input.selfProfileId,
@@ -661,7 +662,6 @@ function ConversationBubbleContent(input: {
 			!input.item.recalledAt &&
 			input.item.wakeTargetProfileIds.includes(parent.centerAgentProfileId) ? (
 				<SpaceMessageDelegationSummary
-					onOpenDetails={() => parent.onOpenMessageDetails(input.item)}
 					openMeldProfileId={parent.selfProfileId}
 					signalId={input.item.id}
 					spaceId={parent.spaceId}
@@ -699,11 +699,9 @@ function ConversationBubbleContent(input: {
 			<ReplyStalenessMarker align={input.messageAlign} item={input.item} />
 			{renderAnchoredSpaceOutcomeRows({
 				notices: input.anchoredOutcomeNotices,
-				onOpenMessageDetails: parent.onOpenMessageDetails,
 				onRecoverExecution: parent.onRecoverExecution,
 				profileEntriesById: parent.profileEntriesById,
 				readOnly: parent.readOnly,
-				sourceItem: input.item,
 				spaceReferencesById: parent.spaceReferencesById,
 			})}
 			<MessageBubbleReactions />
@@ -871,17 +869,6 @@ function canUseTimelineItemActions(input: {
 	);
 }
 
-function resolveConversationMessageDetailsItem(input: {
-	item: SpaceTimelineItem;
-	readOnly: boolean;
-	timelineItems: readonly SpaceTimelineItem[];
-}): SpaceTimelineItem | null {
-	if (input.readOnly) {
-		return null;
-	}
-	return resolveRecordedSpaceMessageDetailsItem(input);
-}
-
 function resolveSpaceMessageBubbleVisibilityClassName(input: {
 	item: SpaceTimelineItem;
 	showProgressInAnswerArea: boolean;
@@ -1027,17 +1014,66 @@ function resolveConversationMessageFooterThreadAction(input: {
 	};
 }
 
+function resolveMessageHandoffAction({
+	input,
+	item,
+	canUseMessageActions,
+	onSelect,
+}: {
+	input: Parameters<typeof SpaceMessageRun>[0];
+	item: SpaceTimelineItem;
+	canUseMessageActions: boolean;
+	onSelect: () => void;
+}) {
+	return input.canHandOff &&
+		input.spaceId &&
+		canUseMessageActions &&
+		item.signalType === "signal.text" &&
+		!item.recalledAt
+		? onSelect
+		: undefined;
+}
+
+function renderMessageHandoff({
+	input,
+	item,
+	selectedSignalId,
+	onDismiss,
+}: {
+	input: Parameters<typeof SpaceMessageRun>[0];
+	item: SpaceTimelineItem;
+	selectedSignalId: string | null;
+	onDismiss: () => void;
+}) {
+	if (
+		!(input.canHandOff && input.spaceId) ||
+		selectedSignalId !== item.id ||
+		item.recalledAt
+	) {
+		return null;
+	}
+	return (
+		<SpaceWorkHandoffAction
+			initiallyOpen
+			key={item.id}
+			onDismiss={onDismiss}
+			profileId={input.selfProfileId}
+			sourceSignalId={item.id}
+			spaceId={input.spaceId}
+			threadId={input.threadId}
+		/>
+	);
+}
+
 type SpaceMessageFooterInput = {
 	anchoredOutcomeNotices: readonly SpaceTimelineItem[];
 	canUseMessageActions: boolean;
-	hasWakeProblem: boolean;
 	isDirectMessage: boolean;
 	isCreatingThread: boolean;
 	item: SpaceTimelineItem;
 	messageAlign: "end" | "start";
-	messageDetailsItem: SpaceTimelineItem | null;
 	onCreateThread?: (input: { rootSignalId: string }) => Promise<void>;
-	onOpenMessageDetails: (item: SpaceTimelineItem) => void;
+	onHandOff?: () => void;
 	onOpenThread?: (threadId: string) => void;
 	onAddMessageToTasks?: (
 		item: SpaceTimelineItem,
@@ -1045,7 +1081,6 @@ type SpaceMessageFooterInput = {
 	) => void;
 	onReplyToMessage?: (item: SpaceTimelineItem) => void;
 	orgSlug?: string;
-	profileEntriesById: ReadonlyMap<string, SpaceMemberDirectoryEntry>;
 	profilePresentationsById: ReadonlyMap<
 		string,
 		SpaceCollaborationProfilePresentation
@@ -1063,11 +1098,6 @@ function renderConversationMessageFooter(input: SpaceMessageFooterInput) {
 	) {
 		return null;
 	}
-	const failureSummary = resolveSpaceMessageFooterFailureSummary({
-		notices: input.anchoredOutcomeNotices,
-		resolveTargetLabel: (targetProfileId) =>
-			input.profileEntriesById.get(targetProfileId)?.profileName ?? null,
-	});
 	const canUseCollaborationActions =
 		input.canUseMessageActions && input.item.signalType === "signal.text";
 	const awaitingDelivery =
@@ -1077,25 +1107,15 @@ function renderConversationMessageFooter(input: SpaceMessageFooterInput) {
 		item: input.item,
 		profilePresentationsById: input.profilePresentationsById,
 	});
-	const messageDetailsItem = input.messageDetailsItem;
 
 	return (
 		<SpaceMessageFooter
 			addressingTargets={addressingTargets}
 			align={input.messageAlign}
-			details={
-				messageDetailsItem
-					? {
-							hasProblem: input.hasWakeProblem || failureSummary !== null,
-							onSelect: () => input.onOpenMessageDetails(messageDetailsItem),
-						}
-					: undefined
-			}
 			deviceWaitOutcome={{
 				notices: input.anchoredOutcomeNotices,
 				sourceItem: input.item,
 			}}
-			failureSummary={failureSummary}
 			isDirectMessage={input.isDirectMessage}
 			item={input.item}
 			onCopy={
@@ -1108,6 +1128,7 @@ function renderConversationMessageFooter(input: SpaceMessageFooterInput) {
 							})
 					: undefined
 			}
+			onHandOff={input.onHandOff}
 			reply={
 				input.onReplyToMessage &&
 				(canUseCollaborationActions || awaitingDelivery)
@@ -1644,11 +1665,9 @@ function formatThreadReplyCount(replyCount: number): string {
 
 function renderAnchoredSpaceOutcomeRows(input: {
 	notices: readonly SpaceTimelineItem[];
-	onOpenMessageDetails: (item: SpaceTimelineItem) => void;
 	onRecoverExecution?: SpaceExecutionRecoveryHandler;
 	profileEntriesById: ReadonlyMap<string, SpaceMemberDirectoryEntry>;
 	readOnly: boolean;
-	sourceItem: SpaceTimelineItem;
 	spaceReferencesById?: SpaceMessageReferencesById;
 }) {
 	if (input.notices.length === 0) {
@@ -1683,11 +1702,6 @@ function renderAnchoredSpaceOutcomeRows(input: {
 						key={group.key}
 					>
 						<SpaceOutcomeRow
-							onOpenDetails={
-								input.readOnly
-									? null
-									: () => input.onOpenMessageDetails(input.sourceItem)
-							}
 							onRecoverExecution={
 								input.readOnly ? undefined : input.onRecoverExecution
 							}

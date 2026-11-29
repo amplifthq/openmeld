@@ -767,7 +767,7 @@ limits and access policy still apply.
 
 ### Selected work handoffs
 
-Message details offers **Hand off** to ask another Agent to continue work from
+The message menu offers **Hand off** to ask another Agent to continue work from
 a readable result. The default is a brief with optional shared files; it needs
 no Project, repository, or commit. **Include a repository** adds an explicit
 Project/repository and complete published commit SHA. The sender selects an
@@ -2154,15 +2154,12 @@ failure purpose and reason code, never by matching prose.
 Each failed target presents one primary next step chosen from the specific
 cause and available recovery evidence. For example, a Cursor plan limit offers
 **Manage Cursor plan**, an unavailable local Agent may offer its relevant setup
-action, and an exact retained reply offers recovery. Unrelated actions must not
-appear beside that primary step. Message details is the separate diagnostic
-path and keeps its technical evidence available without a duplicate diagnostics
-button.
+action, and an exact retained reply offers recovery. Unrelated actions must not appear beside that primary step. The published
+explanation stays inline. The underlying diagnostics contract is not a separate
+message drawer or a second execution authority.
 
 For one exact failed target, Space renders one recovery control, not separate
-timeline and Message details controls with different operation ids. Opening
-Message details transfers the visible CTA from the outcome row to the drawer;
-closing it returns the CTA to the row. Both surfaces share the exact
+timeline and a secondary drawer control. The inline control uses the exact
 dispatch/target/result identity and the same idempotent operation fence.
 
 Once the ordinary Composer creates a new Wake with a fresh client-message
@@ -2223,16 +2220,15 @@ adding a second status row, opens while work is active, groups
 consecutive identical work, and stays inside a bounded scroll viewport. A user
 who scrolls up controls their reading position until they explicitly jump to
 the latest step. A single failed admitted step is named explicitly in the final
-collapsed summary; multiple failures show a count and a direct details cue
+collapsed summary; multiple failures show a count and can be expanded in Working
 instead of vague `had a problem` copy. When an Agent successfully publishes a final reply, that
 durable Signal may retain an ordered work projection containing only admitted
 semantic work, lifecycle states, technical compatibility names, and truncation
 evidence. The final answer renders first; its Work summary follows and defaults
 closed. The final Signal may also retain bounded explicit hosted public updates
 for readers to reopen in that summary. Provider reasoning remains private.
-Separately, Message details may retain the same bounded semantic work
-and lifecycle states with timestamps for 14 days in the unified **Activity**
-timeline.
+The underlying diagnostic projection can still retain bounded semantic work
+and lifecycle timestamps for authorized diagnostics.
 Neither projection is a transcript, raw tool journal, or the separate Agent
 Activity product. Neither may contain tool call IDs, arguments, results, raw
 errors, commands, paths, or Agent text. A tool-only stream still closes when the
@@ -2240,22 +2236,13 @@ durable reply or notice is published so its live work cannot linger. Failed or
 stopped streams discard their temporary work record and publish no durable work
 summary.
 
-Message details is one right-side drawer for every visible Space message. An
-ordinary Human message, an Agent reply, a Wake source, and a terminal outcome
-all use the same durable Message Details projection and the same presentation
-model. The drawer always begins with the actual message preview, author, and
-sent time, then represents each Wake target with one Activity row. Live work
-updates that row in place. A recorded reply or terminal outcome replaces the
-transient work in the same row and keeps its final status, content, explanation,
-recovery action, and diagnostic context together. The drawer must not create a
-separate Replies section, detached failure summary, or redundant `replied`
-event for the same target. Web must not create a second "work message" details
-UI or derive an alternate final status from component-local state. Live
-progress may enrich this one projection while the Space is open, but it remains
-transient evidence and never replaces Core or RuntimeCoordinator execution
-truth.
+Space Messages and Threads do not open a separate Message details drawer.
+Use the inline Working summary for admitted live work. Keep published failure
+and stop outcomes on the original request, with exact-result recovery only
+where eligible. Retain the original message and active bindings: these
+presentation changes do not replace Core or RuntimeCoordinator execution truth.
 
-Message details also answers where a Wake's time went. For each workstation
+The underlying timing projection distinguishes where a Wake's time went. For each workstation
 Wake target, Timing separates OpenMeld routing and delivery, waiting in the
 Agent's queue or on the computer, the Agent run, waiting for the user's input,
 and time OpenMeld did not record. End-to-end time is never the sum of parallel
@@ -2268,11 +2255,9 @@ business outcome passed. Timing describes one Wake; linking several Wakes of
 one business task, Agent-reported business phases, registered wait-and-resume
 conditions, and exclusive-resource status are not part of this projection.
 
-An originating Center Agent request also exposes its explicitly declared
-delegation through Message details. Each child has one row with the permitted
-task/context summary, execution or publication state, and authorized source and
-result links. The declared completion policy identifies who owns the follow-up;
-child completion does not imply the original request has its final answer.
+An originating Center Agent request can display a bounded inline count of its
+explicitly declared delegation. Child completion does not imply the original
+request has its final answer.
 Unreadable children remain unavailable without disclosing their Agent, content,
 locations, or input. A planned fallback is labeled as such and never presented
 as executing. Same-Space Stop reuses the existing exact-Wake control; input and
@@ -2296,20 +2281,15 @@ groups are separated from top to bottom. Layout must not group nodes by message
 meaning, Agent behavior, or inferred business intent. The initial viewport
 focuses the relationship with the latest recorded activity; fit-to-view remains
 available for the whole loaded Graph. Reset restores this canonical layout and
-clears browser-local movement only. Opening a message node uses the same Message
-details drawer as Messages. The first Web Graph is an honest view of the
+clears browser-local movement only. Opening a message node navigates to the source in Messages. The first Web Graph is an honest view of the
 currently loaded Space timeline; it must not claim that unloaded or retained
 history is already present. A future durable full-Space Graph may expand the
 read projection, but it must continue to read the owning Space and execution
 facts rather than becoming a second authority.
 
-Message details and Graph must preserve direct navigation between these views
-of the same collaboration. `View in Graph` frames the selected message and its
-directly connected nodes. Selecting any recorded Graph message opens the same
-Message details drawer. Compact jump actions on the source message and recorded
-reply return the user to that message in Messages. This navigation changes only
-the presentation view and focus; it does not create or mutate collaboration
-facts.
+Selecting a recorded Graph message jumps to that message in Messages. This
+navigation changes only the presentation view and focus; it does not create
+or mutate collaboration facts.
 
 Graph creates message nodes only for recorded Space messages, statuses, and
 system notices. A pending local message, optimistic reply shell, or live Agent

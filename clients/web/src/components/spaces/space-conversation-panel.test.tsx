@@ -428,7 +428,7 @@ describe("SpaceConversationPanel", () => {
 		);
 	});
 
-	it("opens Graph from Message details and focuses the selected message", async () => {
+	it("shows Handoff in the message menu without Message details", () => {
 		vi.spyOn(console, "error").mockImplementation(() => undefined);
 		renderSpaceConversationPanelWithViewTabs({
 			allowedActions: ["post_message"],
@@ -452,23 +452,13 @@ describe("SpaceConversationPanel", () => {
 				name: "More actions",
 			})
 		);
-		fireEvent.click(screen.getByRole("menuitem", { name: "Message details" }));
+		expect(screen.getByRole("menuitem", { name: "Hand off" })).toBeTruthy();
 		expect(
-			await screen.findByRole("dialog", { name: "Message details" })
-		).toBeTruthy();
-
-		fireEvent.click(screen.getByRole("button", { name: "View in Graph" }));
-
-		await waitFor(() => {
-			expect(screen.getByRole("region", { name: "Space Graph" })).toBeTruthy();
-		});
+			screen.queryByRole("menuitem", { name: "Message details" })
+		).toBeNull();
 		expect(
 			screen.queryByRole("dialog", { name: "Message details" })
 		).toBeNull();
-		const graphMessage = within(
-			screen.getByRole("region", { name: "Space Graph" })
-		).getByText("Review the release plan.");
-		expect(graphMessage.closest(".group")?.className).toContain("ring-2");
 	});
 
 	it("keeps earlier-history loading out of the conversation while marking it busy", () => {
@@ -4775,7 +4765,7 @@ describe("SpaceConversationPanel", () => {
 		).toBe("signal:completed-reply");
 	});
 
-	it("opens the durable source message details from live Agent work", () => {
+	it("shows live Agent work inline without Message details", () => {
 		useQueryMock.mockImplementation(
 			(options: { queryKey: readonly unknown[] }) =>
 				options.queryKey[3] === "sig-source"
@@ -4839,16 +4829,16 @@ describe("SpaceConversationPanel", () => {
 		);
 		expect(progressRow).not.toBeNull();
 		expect(bubbleContent?.contains(progressRow)).toBe(true);
-		fireEvent.click(
-			within(
-				bubbleContent?.closest("[data-message-row-id]") as HTMLElement
-			).getByRole("button", { name: "More actions" })
-		);
-		fireEvent.click(screen.getByRole("menuitem", { name: "Message details" }));
+		fireEvent.click(activityTrigger);
+		expect(activityTrigger.getAttribute("aria-expanded")).toBe("false");
+		fireEvent.click(activityTrigger);
+		expect(activityTrigger.getAttribute("aria-expanded")).toBe("true");
 		expect(
-			screen.getByRole("dialog", { name: "Message details" })
-		).toBeTruthy();
-		expect(screen.queryByText("Couldn't load message details.")).toBeNull();
+			screen.queryByRole("menuitem", { name: "Message details" })
+		).toBeNull();
+		expect(
+			screen.queryByRole("dialog", { name: "Message details" })
+		).toBeNull();
 	});
 
 	it.each([
@@ -4884,7 +4874,7 @@ describe("SpaceConversationPanel", () => {
 		expect(screen.getByText(statusText)).toBeTruthy();
 	});
 
-	it("renders terminal system notice text directly via the outcome row, with a Message details action", () => {
+	it("renders terminal system notice text directly via the outcome row without a Message details action", () => {
 		renderSpaceConversationPanel({
 			readOnly: false,
 			spaceId: "space-123",
@@ -4920,8 +4910,8 @@ describe("SpaceConversationPanel", () => {
 			screen.queryByRole("button", { name: RETRY_BUTTON_NAME_PATTERN })
 		).toBeNull();
 		expect(
-			screen.getByRole("button", { name: "Open message details" })
-		).toBeTruthy();
+			screen.queryByRole("button", { name: "Open message details" })
+		).toBeNull();
 	});
 
 	it.each([
@@ -5008,7 +4998,7 @@ describe("SpaceConversationPanel", () => {
 		expect(reply.querySelector("[data-slot='marker']")).toBeNull();
 	});
 
-	it("moves an anchored failure into the source message footer and keeps a past-tense outcome in Details", () => {
+	it("shows the published failure reason on its source message", () => {
 		const detailedFailure =
 			"OpenMeld could not reach Codex 5.6 Sol on this computer for this Wake. Reconnect the computer, then try again.";
 		renderSpaceConversationPanel({
@@ -5043,33 +5033,16 @@ describe("SpaceConversationPanel", () => {
 		expect(sourceMessage?.getAttribute("data-message-source-at")).toBe(
 			String(createTimelineItem().createdAtMs)
 		);
-		const footer = sourceMessage?.querySelector(
-			"[data-slot='message-footer']"
-		) as HTMLElement;
+		const outcome = within(sourceMessage as HTMLElement).getByTestId(
+			"space-outcome-row"
+		);
+		expect(within(outcome).getByText(detailedFailure)).toBeTruthy();
 		expect(
-			within(footer).queryByText("Codex 5.6 Sol couldn’t reply")
-		).toBeNull();
-		expect(
-			within(sourceMessage as HTMLElement).queryByText(detailedFailure)
-		).toBeNull();
-		expect(
-			within(sourceMessage as HTMLElement).queryByTestId("space-outcome-row")
-		).toBeNull();
-		const details = within(footer).getByRole("button", {
-			name: "View error details: Codex 5.6 Sol couldn’t reply",
-		});
-		expect(details.className).toContain("text-destructive");
-		fireEvent.click(details);
-		expect(
-			screen.getByRole("dialog", { name: "Message details" })
-		).toBeTruthy();
-		expect(screen.getByText(detailedFailure)).toBeTruthy();
-		expect(
-			screen.queryByText("Codex 5.6 Sol could not complete this Wake.")
+			within(outcome).queryByRole("button", { name: "Open message details" })
 		).toBeNull();
 	});
 
-	it("does not execute a fresh Wake through Message details recovery", async () => {
+	it("does not execute a fresh Wake during inline result recovery", async () => {
 		const onRecoverExecution = vi.fn<SpaceExecutionRecoveryHandler>(
 			async (attempt) =>
 				attempt.action === null
@@ -5115,19 +5088,13 @@ describe("SpaceConversationPanel", () => {
 		expect(
 			screen.queryByRole("button", { name: "Retry as new execution" })
 		).toBeNull();
-		fireEvent.click(
-			screen.getByRole("button", {
-				name: "View error details: Agent couldn’t reply",
-			})
-		);
-		await screen.findByRole("dialog", { name: "Message details" });
 		await waitFor(() => expect(onRecoverExecution).toHaveBeenCalledOnce());
 		expect(
 			screen.queryByRole("button", { name: "Retry as new execution" })
 		).toBeNull();
 	});
 
-	it("summarizes multiple anchored failures in one stable footer", () => {
+	it("keeps both agents’ published failure outcomes", () => {
 		renderSpaceConversationPanel({
 			membersSnapshot: createWakeReceiptMembersSnapshot(),
 			readOnly: false,
@@ -5159,18 +5126,12 @@ describe("SpaceConversationPanel", () => {
 			],
 		});
 
-		expect(
-			screen.getByRole("button", {
-				name: "View error details: 2 agents couldn’t reply",
-			})
-		).toBeTruthy();
-		expect(screen.queryByText("2 agents couldn’t reply")).toBeNull();
-		expect(screen.queryByTestId("space-outcome-row")).toBeNull();
-		expect(screen.queryByText("Codex 5.6 Sol couldn’t reply")).toBeNull();
-		expect(screen.queryByText("Claude Opus 4.8 couldn’t reply")).toBeNull();
+		expect(screen.getAllByTestId("space-outcome-row")).toHaveLength(2);
+		expect(screen.getByText("Codex could not reply.")).toBeTruthy();
+		expect(screen.getByText("Claude could not reply.")).toBeTruthy();
 	});
 
-	it("keeps a stopped target as a muted outcome while a failed target uses the footer", () => {
+	it("keeps a stopped target as a muted outcome alongside the failed target", () => {
 		renderSpaceConversationPanel({
 			readOnly: false,
 			timelineItems: [
@@ -5201,13 +5162,9 @@ describe("SpaceConversationPanel", () => {
 			],
 		});
 
-		expect(
-			screen.getByRole("button", {
-				name: "View error details: Agent couldn’t reply",
-			})
-		).toBeTruthy();
+		expect(screen.getByText("Codex could not reply.")).toBeTruthy();
 		expect(screen.getByText("Claude was stopped by the user.")).toBeTruthy();
-		expect(screen.getAllByTestId("space-outcome-row")).toHaveLength(1);
+		expect(screen.getAllByTestId("space-outcome-row")).toHaveLength(2);
 		expect(
 			screen.queryByRole("button", { name: "Retry as new execution" })
 		).toBeNull();
@@ -5293,7 +5250,9 @@ describe("SpaceConversationPanel", () => {
 		expect(
 			row?.closest('[data-slot="message"]')?.getAttribute("data-align")
 		).toBe("end");
-		expect(row?.querySelector("[data-testid='space-outcome-row']")).toBeNull();
+		expect(
+			row?.querySelector("[data-testid='space-outcome-row']")
+		).not.toBeNull();
 	});
 
 	it("aligns a failed message footer with another member's message", () => {
@@ -5327,7 +5286,9 @@ describe("SpaceConversationPanel", () => {
 		expect(
 			row?.closest('[data-slot="message"]')?.getAttribute("data-align")
 		).toBe("start");
-		expect(row?.querySelector("[data-testid='space-outcome-row']")).toBeNull();
+		expect(
+			row?.querySelector("[data-testid='space-outcome-row']")
+		).not.toBeNull();
 	});
 
 	it("keeps system notice icons aligned with the notice text", () => {
