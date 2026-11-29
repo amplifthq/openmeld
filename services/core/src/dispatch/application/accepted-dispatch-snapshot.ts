@@ -151,10 +151,10 @@ export async function isDispatchRequestedByAgentOwner(input: {
   ) {
     return false;
   }
-  const db = getPostgresDatabase(env);
-  if (!db) {
+  if (!env.OPENMELD_POSTGRESQL) {
     return false;
   }
+  const db = getPostgresDatabase(env);
   if (isRequestChainEnforced()) {
     // The root requester, not the message author, decides.
     const chain = input.requestChain
