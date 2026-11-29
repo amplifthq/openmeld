@@ -443,7 +443,7 @@ describe("SpaceThreadPanel", () => {
 		).toBeTruthy();
 	});
 
-	it("opens the durable source message details from live Agent work in a Thread", () => {
+	it("keeps live Agent work inline in a Thread without Message details", () => {
 		useQueryMock.mockImplementation(
 			(options: { queryKey: readonly unknown[] }) =>
 				options.queryKey[3] === "sig-thread-1"
@@ -505,171 +505,33 @@ describe("SpaceThreadPanel", () => {
 			Node.DOCUMENT_POSITION_FOLLOWING
 		);
 
-		fireEvent.click(
-			within(messageRow as HTMLElement).getByRole("button", {
-				name: "More actions",
-			})
-		);
-		fireEvent.click(screen.getByRole("menuitem", { name: "Message details" }));
-
+		fireEvent.click(activityTrigger);
+		expect(activityTrigger.getAttribute("aria-expanded")).toBe("false");
+		fireEvent.click(activityTrigger);
+		expect(activityTrigger.getAttribute("aria-expanded")).toBe("true");
 		expect(
-			screen.getByRole("dialog", { name: "Message details" })
-		).toBeTruthy();
-		expect(screen.queryByText("Couldn't load message details.")).toBeNull();
+			screen.queryByRole("menuitem", { name: "Message details" })
+		).toBeNull();
+		expect(
+			screen.queryByRole("dialog", { name: "Message details" })
+		).toBeNull();
 	});
 
-	it.each([
-		"sig-root",
-		"sig-thread-reply",
-	])("only offers main-conversation navigation for the Thread root (%s)", async (signalId) => {
-		const details = createMinimalMessageDetailsResponse();
-		useQueryMock.mockReturnValue({
-			data: {
-				...details,
-				message: { ...details.message, signalId },
-				query: { ...details.query, signalId },
-			},
-			isError: false,
-			isPending: false,
-		});
+	it("keeps the Thread header link to its source conversation", () => {
 		const onShowMessageInMain = vi.fn();
-		const onClose = vi.fn();
-		renderThreadPanel({
-			onClose,
-			onShowMessageInMain,
-			signals: [createTextSignal({ id: signalId })],
-			spaceTimelineItems: [],
-		});
-		fireEvent.click(screen.getByRole("button", { name: "More actions" }));
-		fireEvent.click(screen.getByRole("menuitem", { name: "Message details" }));
-		const dialog = await screen.findByRole("dialog", {
-			name: "Message details",
-		});
-		const jump = within(dialog).queryByRole("button", {
-			name: "Go to message",
-		});
-		if (signalId === "sig-root") {
-			expect(jump).not.toBeNull();
-			fireEvent.click(jump as HTMLElement);
-			expect(onShowMessageInMain).toHaveBeenCalledWith("sig-root");
-			await waitFor(() =>
-				expect(
-					screen.queryByRole("dialog", { name: "Message details" })
-				).toBeNull()
-			);
-		} else {
-			expect(jump).toBeNull();
-			expect(onShowMessageInMain).not.toHaveBeenCalled();
-		}
-		expect(onClose).not.toHaveBeenCalled();
+		renderThreadPanel({ onShowMessageInMain });
+		fireEvent.click(screen.getByRole("button", { name: "Go to message" }));
+		expect(onShowMessageInMain).toHaveBeenCalledWith("sig-root");
 	});
 
-	it("requires message permission to review and send a new task from a thread", async () => {
-		const details = createMinimalMessageDetailsResponse();
-		details.wakeContext.targets = [
-			{
-				targetProfileId: TARGET_PROFILE_ID,
-				targetLabel: "Runner",
-				taskContext: {
-					assignment: {
-						readStatus: "found",
-						contextId: null,
-						access: "space_context",
-						permissionSource: "context_restriction",
-						workspace: "isolated",
-					},
-					conversationResume: { status: "continued" },
-				},
-			},
-		];
-		details.newTaskSource = {
-			sourceSignalId: "sig-thread-1",
-			sourceRevision: 1,
-			threadId: "thread-1",
-			text: "Review the PR.",
-		};
-		useQueryMock.mockReturnValue({
-			data: details,
-			isError: false,
-			isPending: false,
-		});
+	it("offers inline Hand off only when the user can send in the Thread", () => {
 		const { rerenderThreadPanel } = renderThreadPanel({
 			canSendMessage: false,
 		});
 		fireEvent.click(screen.getByRole("button", { name: "More actions" }));
-		fireEvent.click(screen.getByRole("menuitem", { name: "Message details" }));
-		const dialog = await screen.findByRole("dialog", {
-			name: "Message details",
-		});
-		expect(within(dialog).queryByText("Start a new task")).toBeNull();
+		expect(screen.queryByRole("menuitem", { name: "Hand off" })).toBeNull();
 		rerenderThreadPanel({ canSendMessage: true });
-		fireEvent.click(within(dialog).getByText("Start a new task"));
-		expect(
-			within(dialog).getByText("Send new task").hasAttribute("disabled")
-		).toBe(false);
-		rerenderThreadPanel({ canSendMessage: false });
-		expect(
-			within(dialog).getByText("Send new task").hasAttribute("disabled")
-		).toBe(true);
-	});
-
-	it("uses the member Agent identity in Message details opened from a thread", async () => {
-		const details = createMinimalMessageDetailsResponse();
-		useQueryMock.mockReturnValue({
-			data: {
-				...details,
-				message: {
-					...details.message,
-					signalId: "sig-thread-wake",
-				},
-				wakeContext: {
-					clientMessageId: notApplicableFact(),
-					sourceSignalId: {
-						source: "space_signal",
-						state: "recorded",
-						value: "sig-thread-wake",
-					},
-					state: "recorded",
-					targets: [
-						{
-							agentContext: notApplicableAgentContext(),
-							status: "pending",
-							targetLabel: "Codex 5.6 Sol",
-							targetProfileId: TARGET_PROFILE_ID,
-						},
-					],
-				},
-			},
-			isError: false,
-			isPending: false,
-		});
-		renderThreadPanel({
-			membersSnapshot: createWakeReceiptMembersSnapshot(),
-			signals: [createWakeTextSignal()],
-		});
-
-		const messageRow = document.querySelector(
-			'[data-message-row-id="sig-thread-wake"]'
-		);
-		if (!(messageRow instanceof HTMLElement)) {
-			throw new Error("Expected the Wake source row to render.");
-		}
-		fireEvent.click(
-			within(messageRow).getByRole("button", { name: "More actions" })
-		);
-		fireEvent.click(screen.getByRole("menuitem", { name: "Message details" }));
-
-		const dialog = await screen.findByRole("dialog", {
-			name: "Message details",
-		});
-		expect(
-			within(dialog).getByTestId(`space-profile-icon-${TARGET_PROFILE_ID}`)
-		).toBeTruthy();
-		expect(
-			within(dialog).queryByTestId(
-				`space-agent-profile-fallback-icon-${TARGET_PROFILE_ID}`
-			)
-		).toBeNull();
+		expect(screen.getByRole("menuitem", { name: "Hand off" })).toBeTruthy();
 	});
 
 	it("uses the shared Space reference renderer in a thread", () => {
@@ -933,7 +795,7 @@ describe("SpaceThreadPanel", () => {
 		expect(screen.queryByRole("textbox")).toBeNull();
 	});
 
-	it("renders an unanchored terminal_failure notice via the outcome row, with a Message details action", () => {
+	it("renders an unanchored terminal_failure notice via the outcome row without a Message details action", () => {
 		renderThreadPanel({
 			signals: [
 				createSystemNoticeSignal({
@@ -948,8 +810,8 @@ describe("SpaceThreadPanel", () => {
 			screen.getByText("Runner could not reply in this thread.")
 		).toBeTruthy();
 		expect(
-			screen.getByRole("button", { name: "Open message details" })
-		).toBeTruthy();
+			screen.queryByRole("button", { name: "Open message details" })
+		).toBeNull();
 	});
 
 	it("indents the unanchored thread outcome row to match the message content column instead of sitting flush against the edge", () => {
@@ -975,7 +837,7 @@ describe("SpaceThreadPanel", () => {
 		expect(scrollerItem?.getAttribute("data-scroll-anchor")).toBe("false");
 	});
 
-	it("moves an anchored thread failure into the source message footer", () => {
+	it("shows the anchored failure reason in the thread", () => {
 		const detailedFailure =
 			"The model provider was unreachable. Check provider status or network access, then wake the Agent again.";
 		renderThreadPanel({
@@ -1006,25 +868,16 @@ describe("SpaceThreadPanel", () => {
 				?.querySelector("[data-message-row-id='sig-thread-wake']")
 				?.getAttribute("data-message-source-at")
 		).toBe(String(Date.UTC(2026, 4, 27, 10, 0, 0)));
-		const footer = sourceMessage?.querySelector("[data-slot='message-footer']");
-		expect(footer).not.toBeNull();
+		const outcome = within(sourceMessage as HTMLElement).getByTestId(
+			"space-outcome-row"
+		);
+		expect(within(outcome).getByText(detailedFailure)).toBeTruthy();
 		expect(
-			within(footer as HTMLElement).queryByText("Codex 5.6 Sol couldn’t reply")
+			within(outcome).queryByRole("button", { name: "Open message details" })
 		).toBeNull();
-		expect(
-			within(sourceMessage as HTMLElement).queryByText(detailedFailure)
-		).toBeNull();
-		expect(
-			within(sourceMessage as HTMLElement).queryByTestId("space-outcome-row")
-		).toBeNull();
-		expect(
-			within(footer as HTMLElement).getByRole("button", {
-				name: "View error details: Codex 5.6 Sol couldn’t reply",
-			})
-		).toBeTruthy();
 	});
 
-	it("does not execute a fresh thread Wake through Message details recovery", async () => {
+	it("does not execute a fresh thread Wake during inline result recovery", async () => {
 		const onRecoverExecution = createFreshExecutionRecoveryHandler();
 		renderThreadPanel({
 			onRecoverExecution,
@@ -1046,19 +899,13 @@ describe("SpaceThreadPanel", () => {
 		expect(
 			screen.queryByRole("button", { name: "Retry as new execution" })
 		).toBeNull();
-		fireEvent.click(
-			screen.getByRole("button", {
-				name: "View error details: Agent couldn’t reply",
-			})
-		);
-		await screen.findByRole("dialog", { name: "Message details" });
 		await waitFor(() => expect(onRecoverExecution).toHaveBeenCalledOnce());
 		expect(
 			screen.queryByRole("button", { name: "Retry as new execution" })
 		).toBeNull();
 	});
 
-	it("keeps thread footer recovery fenced to one operation", async () => {
+	it("keeps inline thread recovery fenced to one operation", async () => {
 		const execution = createVoidDeferred();
 		const onRecoverExecution = vi.fn<SpaceExecutionRecoveryHandler>(
 			async (attempt) => {
@@ -1106,12 +953,6 @@ describe("SpaceThreadPanel", () => {
 			],
 		});
 
-		expect(screen.queryByRole("button", { name: "Recover result" })).toBeNull();
-		fireEvent.click(
-			screen.getByRole("button", {
-				name: "View error details: Agent couldn’t reply",
-			})
-		);
 		const recoverButton = await screen.findByRole("button", {
 			name: "Recover result",
 		});
@@ -1126,7 +967,7 @@ describe("SpaceThreadPanel", () => {
 		execution.resolve();
 		await waitFor(() => {
 			expect(
-				screen.queryByRole("dialog", { name: "Message details" })
+				screen.queryByRole("button", { name: "Recover result" })
 			).toBeNull();
 		});
 	});

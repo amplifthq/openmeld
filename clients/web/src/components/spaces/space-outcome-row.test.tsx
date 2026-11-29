@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -87,8 +87,8 @@ describe("resolveSpaceOutcomeRowRecoveryDisplay", () => {
 
 		expect(display).toEqual(
 			expect.objectContaining({
-				actionTarget: "prepare_setup",
-				primaryActionLabel: "Connect local agent",
+				actionTarget: "computer",
+				primaryActionLabel: "Update or change local agent",
 			})
 		);
 	});
@@ -142,7 +142,6 @@ describe("SpaceOutcomeRow", () => {
 	it("renders the notice text directly, with no classified title or cause", () => {
 		render(
 			<SpaceOutcomeRow
-				onOpenDetails={null}
 				text="Codex Local Agent could not reply because the local OpenMeld Service is not connected (errorCode: local_service)."
 				tone="destructive"
 			/>
@@ -161,7 +160,6 @@ describe("SpaceOutcomeRow", () => {
 	it("renders Space references inside the notice text", () => {
 		render(
 			<SpaceOutcomeRow
-				onOpenDetails={null}
 				spaceReferencesById={
 					new Map([
 						[
@@ -182,11 +180,7 @@ describe("SpaceOutcomeRow", () => {
 
 	it("colors the destructive tone without a full-width danger block", () => {
 		render(
-			<SpaceOutcomeRow
-				onOpenDetails={null}
-				text="This agent could not reply."
-				tone="destructive"
-			/>
+			<SpaceOutcomeRow text="This agent could not reply." tone="destructive" />
 		);
 
 		const marker = screen
@@ -200,7 +194,6 @@ describe("SpaceOutcomeRow", () => {
 	it("colors the warning tone amber for a publication-stage failure", () => {
 		render(
 			<SpaceOutcomeRow
-				onOpenDetails={null}
 				text="This agent finished, but OpenMeld could not publish the reply."
 				tone="warning"
 			/>
@@ -218,7 +211,6 @@ describe("SpaceOutcomeRow", () => {
 	it("colors the muted tone for a stopped Wake instead of red", () => {
 		render(
 			<SpaceOutcomeRow
-				onOpenDetails={null}
 				text="Wake was stopped before it reached the agent."
 				tone="muted"
 			/>
@@ -231,32 +223,9 @@ describe("SpaceOutcomeRow", () => {
 		expect(marker?.className).not.toContain("text-destructive");
 	});
 
-	it("opens details from the outcome text", () => {
-		const onOpenDetails = vi.fn();
+	it("is not a button and keeps the row visible", () => {
 		render(
-			<SpaceOutcomeRow
-				onOpenDetails={onOpenDetails}
-				text="This agent could not reply."
-				tone="destructive"
-			/>
-		);
-
-		const detailsButton = screen.getByRole("button", {
-			name: "Open message details",
-		});
-		expect(detailsButton.className).toContain("touch-manipulation");
-		expect(detailsButton.className).toContain("max-lg:min-h-11");
-		fireEvent.click(detailsButton);
-		expect(onOpenDetails).toHaveBeenCalledOnce();
-	});
-
-	it("is not a button when onOpenDetails is null but keeps the row visible", () => {
-		render(
-			<SpaceOutcomeRow
-				onOpenDetails={null}
-				text="This agent could not reply."
-				tone="destructive"
-			/>
+			<SpaceOutcomeRow text="This agent could not reply." tone="destructive" />
 		);
 
 		expect(screen.getByText("This agent could not reply.")).toBeTruthy();
@@ -270,7 +239,6 @@ describe("SpaceOutcomeRow", () => {
 			"OpenMeld will ask the same Agent conversation to post the reply it already finished. It will not run the task again.";
 		render(
 			<SpaceOutcomeRow
-				onOpenDetails={null}
 				onRecoverExecution={async () => ({
 					action: "resume_controller_conversation",
 					label: "Recover reply",

@@ -142,6 +142,7 @@ type SpaceMessageFooterProps = {
 	isDirectMessage?: boolean;
 	layout?: "floating" | "inline";
 	onCopy?: () => Promise<boolean>;
+	onHandOff?: () => void;
 	reply?: SpaceMessageFooterAction;
 	task?: SpaceMessageFooterAction;
 	thread?: SpaceMessageFooterAction;
@@ -691,6 +692,7 @@ function MessageFooterOverflowActions({
 			input.onEdit ||
 				pin ||
 				input.task ||
+				input.onHandOff ||
 				input.details ||
 				input.addressingTargets.length
 		) ||
@@ -716,6 +718,7 @@ function MessageFooterOverflowActions({
 							)
 					: undefined
 			}
+			onHandOff={input.onHandOff}
 			onOpenChange={(open) => {
 				if (open) {
 					const standardActions =
@@ -949,6 +952,7 @@ type MessageFooterMoreMenuProps = {
 	pin?: SpaceMessageFooterAction;
 	addressingTargets: readonly SpaceMessageFooterAddressingTarget[];
 	onCopy?: () => Promise<boolean>;
+	onHandOff?: () => void;
 	onCopyLink?: () => Promise<void>;
 	reply?: SpaceMessageFooterAction;
 	showToolbarActions: boolean;
@@ -960,6 +964,7 @@ function resolveMessageFooterMoreActionIds(input: MessageFooterMoreMenuProps) {
 	return [
 		input.showToolbarActions && input.onAddReaction && "add-reaction",
 		input.onCopyLink && "copy-link",
+		input.onHandOff && "hand-off",
 		input.edit && "edit",
 		input.pin && "pin",
 		input.onViewReactions && "reactions",
@@ -1060,6 +1065,14 @@ function MessageFooterMoreMenuItems(
 				>
 					<CopyIcon aria-hidden="true" />
 					Copy message
+				</FluidDropdownMenuItem>
+			) : null}
+			{input.onHandOff ? (
+				<FluidDropdownMenuItem
+					index={actionIds.indexOf("hand-off")}
+					onClick={input.onHandOff}
+				>
+					Hand off
 				</FluidDropdownMenuItem>
 			) : null}
 			{input.details ? (

@@ -51,7 +51,7 @@ type SpaceGraphNodeFocusState = "dimmed" | "focused" | "related" | null;
 type SpaceFlowNodeData = {
 	focusState: SpaceGraphNodeFocusState;
 	graphNode: SpaceGraphNode;
-	onOpenMessageDetails: (item: SpaceTimelineItem) => void;
+	onJumpToMessageFromGraph: (item: SpaceTimelineItem) => void;
 };
 
 type SpaceFlowNode = Node<SpaceFlowNodeData, "spaceGraph">;
@@ -71,7 +71,7 @@ export function SpaceGraph(input: {
 	nodePositions: ReadonlyMap<string, XYPosition>;
 	onLoadEarlierHistory: () => void;
 	onNodePositionChange: (nodeId: string, position: XYPosition) => void;
-	onOpenMessageDetails: (item: SpaceTimelineItem) => void;
+	onJumpToMessageFromGraph: (item: SpaceTimelineItem) => void;
 	onResetNodePositions: () => void;
 }) {
 	const { resolvedTheme } = useTheme();
@@ -101,7 +101,7 @@ export function SpaceGraph(input: {
 		graph: input.graph,
 		layoutPositions: layout.positions,
 		nodePositions: input.nodePositions,
-		onOpenMessageDetails: input.onOpenMessageDetails,
+		onJumpToMessageFromGraph: input.onJumpToMessageFromGraph,
 	});
 	const [nodes, setNodes, applyNodesChange] = useNodesState(projectedNodes);
 	const edges = useMemo(
@@ -134,7 +134,7 @@ export function SpaceGraph(input: {
 			graph: input.graph,
 			layoutPositions: layout.positions,
 			nodePositions: new Map(),
-			onOpenMessageDetails: input.onOpenMessageDetails,
+			onJumpToMessageFromGraph: input.onJumpToMessageFromGraph,
 		});
 		setNodes((currentNodes) =>
 			mergeSpaceGraphNodeState({ currentNodes, projectedNodes: canonicalNodes })
@@ -163,7 +163,7 @@ export function SpaceGraph(input: {
 			graph: input.graph,
 			layoutPositions: layout.positions,
 			nodePositions: input.nodePositions,
-			onOpenMessageDetails: input.onOpenMessageDetails,
+			onJumpToMessageFromGraph: input.onJumpToMessageFromGraph,
 		});
 		setNodes((currentNodes) =>
 			mergeSpaceGraphNodeState({ currentNodes, projectedNodes: nextNodes })
@@ -173,7 +173,7 @@ export function SpaceGraph(input: {
 		focusedNodeIds,
 		input.graph,
 		input.nodePositions,
-		input.onOpenMessageDetails,
+		input.onJumpToMessageFromGraph,
 		layout.positions,
 		setNodes,
 	]);
@@ -280,7 +280,7 @@ export function SpaceGraph(input: {
 				onNodeClick={(_event, node) => {
 					const graphNode = node.data.graphNode;
 					if (graphNode.kind === "message") {
-						input.onOpenMessageDetails(graphNode.item);
+						input.onJumpToMessageFromGraph(graphNode.item);
 					}
 				}}
 				onNodesChange={onNodesChange}
@@ -379,11 +379,11 @@ function SpaceGraphNodeCard({ data, selected }: NodeProps<SpaceFlowNode>) {
 				className="nodrag nopan flex w-full items-center justify-between border-border/70 border-t px-3.5 py-2.5 text-left font-medium text-muted-foreground text-xs outline-none transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset motion-reduce:transition-none"
 				onClick={(event) => {
 					event.stopPropagation();
-					data.onOpenMessageDetails(graphNode.item);
+					data.onJumpToMessageFromGraph(graphNode.item);
 				}}
 				type="button"
 			>
-				<span>Open details</span>
+				<span>Go to message</span>
 				<ArrowSquareOutIcon aria-hidden="true" className="size-3.5" />
 			</button>
 			<Handle
@@ -567,7 +567,7 @@ function buildSpaceFlowNodes(input: {
 	graph: SpaceGraphPresentation;
 	layoutPositions: ReadonlyMap<string, XYPosition>;
 	nodePositions: ReadonlyMap<string, XYPosition>;
-	onOpenMessageDetails: (item: SpaceTimelineItem) => void;
+	onJumpToMessageFromGraph: (item: SpaceTimelineItem) => void;
 }): SpaceFlowNode[] {
 	return input.graph.nodes.map((graphNode) => ({
 		ariaLabel: buildGraphNodeAriaLabel(graphNode),
@@ -578,7 +578,7 @@ function buildSpaceFlowNodes(input: {
 				nodeId: graphNode.id,
 			}),
 			graphNode,
-			onOpenMessageDetails: input.onOpenMessageDetails,
+			onJumpToMessageFromGraph: input.onJumpToMessageFromGraph,
 		},
 		draggable: true,
 		deletable: false,

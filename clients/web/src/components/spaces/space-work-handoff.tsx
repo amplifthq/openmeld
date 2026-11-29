@@ -43,17 +43,21 @@ const lines = (value: string) =>
 		.map((line) => line.trim())
 		.filter(Boolean);
 
-export function SpaceWorkHandoffAction(input: HandoffProps) {
+export function SpaceWorkHandoffAction(
+	input: HandoffProps & { initiallyOpen?: boolean; onDismiss?: () => void }
+) {
 	const organization = useOptionalAppOrganization();
-	const [open, setOpen] = useState(false);
+	const [open, setOpen] = useState(input.initiallyOpen ?? false);
 	if (!organization) {
 		return null;
 	}
 	return (
 		<section className="mb-5 rounded-lg border p-3">
-			<p className="mb-2 text-muted-foreground text-sm">
-				Ask another Agent in this Space to continue this work.
-			</p>
+			{input.initiallyOpen ? null : (
+				<p className="mb-2 text-muted-foreground text-sm">
+					Ask another Agent in this Space to continue this work.
+				</p>
+			)}
 			{open ? null : (
 				<Button onClick={() => setOpen(true)} size="sm" variant="outline">
 					Hand off
@@ -63,7 +67,10 @@ export function SpaceWorkHandoffAction(input: HandoffProps) {
 				<WorkHandoffContent
 					{...input}
 					key={`${input.spaceId}:${input.sourceSignalId}:${input.profileId}:${input.threadId ?? ""}`}
-					onClose={() => setOpen(false)}
+					onClose={() => {
+						setOpen(false);
+						input.onDismiss?.();
+					}}
 					organizationId={organization.currentOrganization.id}
 				/>
 			) : null}

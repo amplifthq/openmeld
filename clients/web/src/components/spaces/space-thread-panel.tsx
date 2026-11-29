@@ -41,15 +41,9 @@ import {
 } from "#/lib/spaces/timeline";
 import type { WakeFailureTargetContext } from "#/lib/spaces/wake-failure-display";
 import {
-	buildWakeProblemSourceSignalIds,
-	resolveSpaceMessageWakeProgressState,
-} from "#/lib/spaces/wake-progress-presentation";
-import {
 	buildSpaceWakeOutcomeIndex,
-	resolveSpaceMessageWakeStopTarget,
 	type SpaceWakeOutcomeIndex,
 	type SpaceWakeStopRequestStatus,
-	type SpaceWakeStopTargetResolution,
 } from "#/lib/spaces/wake-stop-target";
 import {
 	type CenterAgentComputerSetupContext,
@@ -106,7 +100,6 @@ import { SpaceHistoryJumpControl } from "./space-history-jump-control";
 import { SpaceInlineSidePanel } from "./space-inline-side-panel";
 import { SpaceInputQueue } from "./space-input-queue";
 import { SPACE_MESSAGE_ROW_LAYOUT_CLASS } from "./space-message-bubble-style";
-import { SpaceMessageDetailsDrawer } from "./space-message-details-drawer";
 import {
 	SpaceMessageEditingScope,
 	useOptimisticSpaceMessages,
@@ -137,26 +130,6 @@ import { useSpaceMessageTaskAction } from "./use-space-message-task-action";
 import { useSpacePanelWidth } from "./use-space-panel-width";
 import { useSpaceProfileDetailsPopover } from "./use-space-profile-details-popover";
 import { useSpaceUnread } from "./use-space-unread";
-
-type ThreadMessageDetailsSelection = {
-	item: SpaceTimelineItem;
-	rootSignalId: string;
-	threadId: string;
-};
-
-function resolveThreadMessageDetailsItem(input: {
-	activeThread: SpaceThread | null;
-	selection: ThreadMessageDetailsSelection | null;
-}): SpaceTimelineItem | null {
-	if (
-		!input.activeThread ||
-		input.selection?.threadId !== input.activeThread.threadId ||
-		input.selection.rootSignalId !== input.activeThread.rootSignalId
-	) {
-		return null;
-	}
-	return input.selection.item;
-}
 
 function createThreadExecutionRecoveryHandler(input: {
 	handler: SpaceExecutionRecoveryHandler;
@@ -507,26 +480,6 @@ function SpaceThreadPanelContent(input: SpaceThreadPanelProps) {
 		modelCatalog: input.modelCatalog,
 		orgSlug: input.orgSlug,
 	});
-	const {
-		closeMessageDetails,
-		messageDetailsItem,
-		messageDetailsReplyItems,
-		messageDetailsWakeProgressState,
-		messageDetailsWakeStopTarget,
-		onOpenMessageDetails,
-	} = useThreadMessageDetailsController({
-		activeThread: input.activeThread,
-		agentRecoveryPlansByProfileId: input.agentRecoveryPlansByProfileId,
-		ephemeralActivityItems: scopedActivityItems,
-		isPersonalContext: input.isPersonalContext === true,
-		rawThreadTimelineItems,
-		wakeFailureTargetContextsByProfileId:
-			input.wakeFailureTargetContextsByProfileId,
-		wakeOutcomeIndex,
-		wakeStopRequestStatusBySelectorKey:
-			input.wakeStopRequestStatusBySelectorKey,
-		wakeStopTargetLabelsByProfileId,
-	});
 	const onWakeStopRequest = useLatestCallback(
 		input.onWakeStopRequest ?? UNAVAILABLE_SPACE_WAKE_STOP_REQUEST
 	);
@@ -586,11 +539,8 @@ function SpaceThreadPanelContent(input: SpaceThreadPanelProps) {
 					modelCatalog={input.modelCatalog}
 					onAgentInteractionResponse={input.onAgentInteractionResponse}
 					onJumpToMessage={jumpToMessage}
-					onOpenMessageDetails={onOpenMessageDetails}
 					onOpenSpaceFile={input.onOpenSpaceFile}
-					onRecoverExecution={
-						messageDetailsItem ? undefined : onRecoverExecution
-					}
+					onRecoverExecution={onRecoverExecution}
 					onViewedUpdates={input.onViewedUpdates}
 					onWakeStopRequest={
 						input.onWakeStopRequest ? onWakeStopRequest : undefined
@@ -629,176 +579,9 @@ function SpaceThreadPanelContent(input: SpaceThreadPanelProps) {
 						timelineItems={threadTimelineItems}
 					/>
 				)}
-				<ThreadSelectedMessageDetails
-					activeThread={input.activeThread}
-					messageDetailsItem={messageDetailsItem}
-					onClose={closeMessageDetails}
-					onRecoverExecution={onRecoverExecution}
-					onWakeStopRequest={onWakeStopRequest}
-					panelInput={input}
-					profilePresentationsById={profilePresentationsById}
-					replyItems={messageDetailsReplyItems}
-					wakeIssueEntries={messageDetailsWakeProgressState?.issueEntries ?? []}
-					wakeStopTarget={messageDetailsWakeStopTarget}
-					wakeStopTargetLabelsByProfileId={wakeStopTargetLabelsByProfileId}
-				/>
 			</SpaceInlineSidePanel>
 		</SpaceWakeRecommendationScope>
 	);
-}
-
-function ThreadSelectedMessageDetails(input: {
-	activeThread: SpaceThread | null;
-	messageDetailsItem: SpaceTimelineItem | null;
-	onClose: () => void;
-	onRecoverExecution?: SpaceExecutionRecoveryHandler;
-	onWakeStopRequest: SpaceWakeStopRequestHandler;
-	panelInput: SpaceThreadPanelProps;
-	profilePresentationsById: ReadonlyMap<
-		string,
-		SpaceCollaborationProfilePresentation
-	>;
-	replyItems: readonly SpaceTimelineItem[];
-	wakeIssueEntries: ReturnType<
-		typeof resolveSpaceMessageWakeProgressState
-	>["issueEntries"];
-	wakeStopTarget: SpaceWakeStopTargetResolution | null;
-	wakeStopTargetLabelsByProfileId: ReadonlyMap<string, string>;
-}) {
-	if (!(input.messageDetailsItem && input.activeThread)) {
-		return null;
-	}
-	const panelInput = input.panelInput;
-	return (
-		<SpaceMessageDetailsDrawer
-			agentRecoveryPlansByProfileId={panelInput.agentRecoveryPlansByProfileId}
-			canJumpToMessage={(signalId) =>
-				Boolean(panelInput.onShowMessageInMain) &&
-				signalId === input.activeThread?.rootSignalId
-			}
-			canStartNewTask={
-				panelInput.readOnly !== true && panelInput.canSendMessage
-			}
-			isAgentRecoveryPending={panelInput.isAgentRecoveryPending}
-			isPersonalContext={panelInput.isPersonalContext}
-			item={input.messageDetailsItem}
-			onAgentRecoveryAction={panelInput.onAgentRecoveryAction}
-			onJumpToMessage={(signalId) => panelInput.onShowMessageInMain?.(signalId)}
-			onOpenChange={(open) => {
-				if (!open) {
-					input.onClose();
-				}
-			}}
-			onRecoverExecution={input.onRecoverExecution}
-			onWakeStopRequest={
-				panelInput.onWakeStopRequest ? input.onWakeStopRequest : undefined
-			}
-			open={true}
-			openMeldProfileId={panelInput.selfProfileId}
-			orgSlug={panelInput.orgSlug}
-			prepareSetupHref={panelInput.prepareSetupHref}
-			profilePresentationsById={input.profilePresentationsById}
-			replyItems={input.replyItems}
-			spaceId={input.activeThread.spaceId}
-			spaceReferencesById={panelInput.spaceReferencesById}
-			targetProfileDisplayNamesByProfileId={
-				input.wakeStopTargetLabelsByProfileId
-			}
-			threadId={input.activeThread.threadId}
-			threadRootSignalId={input.activeThread.rootSignalId}
-			wakeFailureTargetContextsByProfileId={
-				panelInput.wakeFailureTargetContextsByProfileId
-			}
-			wakeIssueEntries={input.wakeIssueEntries}
-			wakeStopTarget={input.wakeStopTarget}
-		/>
-	);
-}
-
-function useThreadMessageDetailsController(input: {
-	activeThread: SpaceThread | null;
-	agentRecoveryPlansByProfileId: ReadonlyMap<
-		string,
-		AgentProfileReplyRecoveryPlan
-	>;
-	ephemeralActivityItems: readonly SpaceEphemeralActivityItem[];
-	isPersonalContext: boolean;
-	rawThreadTimelineItems: readonly SpaceTimelineItem[];
-	wakeFailureTargetContextsByProfileId: ReadonlyMap<
-		string,
-		WakeFailureTargetContext
-	>;
-	wakeOutcomeIndex: SpaceWakeOutcomeIndex;
-	wakeStopRequestStatusBySelectorKey?: ReadonlyMap<
-		string,
-		SpaceWakeStopRequestStatus
-	>;
-	wakeStopTargetLabelsByProfileId: ReadonlyMap<string, string>;
-}) {
-	const [selection, setSelection] =
-		useState<ThreadMessageDetailsSelection | null>(null);
-	const messageDetailsItem = resolveThreadMessageDetailsItem({
-		activeThread: input.activeThread,
-		selection,
-	});
-	const openMessageDetails = useCallback(
-		(item: SpaceTimelineItem) => {
-			if (!input.activeThread) {
-				return;
-			}
-			setSelection({
-				item,
-				rootSignalId: input.activeThread.rootSignalId,
-				threadId: input.activeThread.threadId,
-			});
-		},
-		[input.activeThread]
-	);
-	const onOpenMessageDetails = useLatestCallback(openMessageDetails);
-	const messageDetailsWakeProgressState = useMemo(
-		() =>
-			messageDetailsItem
-				? resolveSpaceMessageWakeProgressState({
-						agentRecoveryPlansByProfileId: input.agentRecoveryPlansByProfileId,
-						isPersonalContext: input.isPersonalContext,
-						item: messageDetailsItem,
-						items: input.ephemeralActivityItems,
-						timelineItems: input.rawThreadTimelineItems,
-						wakeFailureTargetContextsByProfileId:
-							input.wakeFailureTargetContextsByProfileId,
-						wakeOutcomeIndex: input.wakeOutcomeIndex,
-					})
-				: null,
-		[input, messageDetailsItem]
-	);
-	const messageDetailsWakeStopTarget = useMemo(
-		() =>
-			messageDetailsItem
-				? resolveSpaceMessageWakeStopTarget({
-						item: messageDetailsItem,
-						stopRequestStatusBySelectorKey:
-							input.wakeStopRequestStatusBySelectorKey,
-						timelineItems: input.rawThreadTimelineItems,
-						wakeOutcomeIndex: input.wakeOutcomeIndex,
-						wakeProgressItems: input.ephemeralActivityItems,
-					})
-				: null,
-		[input, messageDetailsItem]
-	);
-	const messageDetailsReplyItems = messageDetailsItem
-		? resolveReplyItemsForMessage({
-				item: messageDetailsItem,
-				timelineItems: input.rawThreadTimelineItems,
-			})
-		: [];
-	return {
-		closeMessageDetails: () => setSelection(null),
-		messageDetailsItem,
-		messageDetailsReplyItems,
-		messageDetailsWakeProgressState,
-		messageDetailsWakeStopTarget,
-		onOpenMessageDetails,
-	};
 }
 
 function useThreadInitialFocus(input: {
@@ -1051,15 +834,6 @@ function buildThreadWakeOutcomeIndex(input: {
 	]);
 }
 
-function resolveReplyItemsForMessage(input: {
-	item: SpaceTimelineItem;
-	timelineItems: readonly SpaceTimelineItem[];
-}): readonly SpaceTimelineItem[] {
-	return input.timelineItems.filter(
-		(candidate) => candidate.replyToSignalId === input.item.id
-	);
-}
-
 function resolveThreadComputerSetupContext(input: {
 	activeThread: SpaceThread | null;
 	isCenterAgentDirectMessage: boolean;
@@ -1118,7 +892,6 @@ function ThreadTimeline(input: {
 	unreadScopes?: SpaceInboxUnreadTargetsResponse["scopes"];
 	readScopeKey: string;
 	actionableAgentInteractionPlacement: SpaceAgentInteractionPlacement;
-	onOpenMessageDetails: (item: SpaceTimelineItem) => void;
 	onOpenProfile?: (profileId: string) => void;
 	renderProfileTrigger: SpaceProfileTriggerRenderer;
 	onViewedUpdates?: (
@@ -1157,14 +930,6 @@ function ThreadTimeline(input: {
 }) {
 	const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(
 		null
-	);
-	const wakeProblemSourceSignalIds = useMemo(
-		() =>
-			buildWakeProblemSourceSignalIds({
-				items: input.allItems,
-				wakeProgressItems: input.ephemeralActivityItems,
-			}),
-		[input.allItems, input.ephemeralActivityItems]
 	);
 	const profileEntriesById = useMemo(
 		() => buildSpaceMemberDirectoryEntryByProfileId(input.membersSnapshot),
@@ -1348,11 +1113,6 @@ function ThreadTimeline(input: {
 											tabIndex={-1}
 										>
 											<SpaceOutcomeRow
-												onOpenDetails={
-													input.readOnly
-														? null
-														: () => input.onOpenMessageDetails(item)
-												}
 												spaceReferencesById={input.spaceReferencesById}
 												text={item.text}
 												tone={resolveSpaceOutcomeRowTone({
@@ -1385,6 +1145,7 @@ function ThreadTimeline(input: {
 										anchoredOutcomeNoticesBySourceSignalId={
 											input.anchoredOutcomeNoticesBySourceSignalId
 										}
+										canHandOff={!input.readOnly && panel.canSendMessage}
 										centerAgentProfileId={input.centerAgentProfileId}
 										currentOwnerUserId={panel.currentOwnerUserId}
 										ephemeralActivityItems={input.ephemeralActivityItems}
@@ -1406,7 +1167,6 @@ function ThreadTimeline(input: {
 											input.onAgentInteractionResponse
 										}
 										onJumpToMessage={input.onJumpToMessage}
-										onOpenMessageDetails={input.onOpenMessageDetails}
 										onOpenSpaceFile={input.onOpenSpaceFile}
 										onRecoverExecution={input.onRecoverExecution}
 										onReplyToMessage={panel.onReplyToMessage}
@@ -1462,7 +1222,6 @@ function ThreadTimeline(input: {
 											input.wakeFailureTargetContextsByProfileId
 										}
 										wakeOutcomeIndex={input.wakeOutcomeIndex}
-										wakeProblemSourceSignalIds={wakeProblemSourceSignalIds}
 										wakeStopRequestStatusBySelectorKey={
 											input.wakeStopRequestStatusBySelectorKey
 										}

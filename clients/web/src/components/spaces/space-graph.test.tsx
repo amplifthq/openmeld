@@ -96,9 +96,9 @@ describe("SpaceGraph", () => {
 				hasEarlierHistory={false}
 				isLoadingEarlierHistory={false}
 				nodePositions={new Map()}
+				onJumpToMessageFromGraph={vi.fn()}
 				onLoadEarlierHistory={vi.fn()}
 				onNodePositionChange={onNodePositionChange}
-				onOpenMessageDetails={vi.fn()}
 				onResetNodePositions={vi.fn()}
 			/>
 		);
@@ -130,16 +130,16 @@ describe("SpaceGraph", () => {
 
 	it("opens the shared Message details view when a message node is clicked", () => {
 		const graph = buildGraph("requested");
-		const onOpenMessageDetails = vi.fn();
+		const onJumpToMessageFromGraph = vi.fn();
 		render(
 			<SpaceGraph
 				graph={graph}
 				hasEarlierHistory={false}
 				isLoadingEarlierHistory={false}
 				nodePositions={new Map()}
+				onJumpToMessageFromGraph={onJumpToMessageFromGraph}
 				onLoadEarlierHistory={vi.fn()}
 				onNodePositionChange={vi.fn()}
-				onOpenMessageDetails={onOpenMessageDetails}
 				onResetNodePositions={vi.fn()}
 			/>
 		);
@@ -152,7 +152,7 @@ describe("SpaceGraph", () => {
 			requireReactFlowProps().onNodeClick?.({} as never, messageNode as Node);
 		});
 
-		expect(onOpenMessageDetails).toHaveBeenCalledWith(
+		expect(onJumpToMessageFromGraph).toHaveBeenCalledWith(
 			expect.objectContaining({ id: "source" })
 		);
 		expect(requireReactFlowProps().colorMode).toBe("dark");
@@ -165,9 +165,9 @@ describe("SpaceGraph", () => {
 				hasEarlierHistory={false}
 				isLoadingEarlierHistory={false}
 				nodePositions={new Map()}
+				onJumpToMessageFromGraph={vi.fn()}
 				onLoadEarlierHistory={vi.fn()}
 				onNodePositionChange={vi.fn()}
-				onOpenMessageDetails={vi.fn()}
 				onResetNodePositions={vi.fn()}
 			/>
 		);
@@ -192,9 +192,9 @@ describe("SpaceGraph", () => {
 				hasEarlierHistory={false}
 				isLoadingEarlierHistory={false}
 				nodePositions={new Map()}
+				onJumpToMessageFromGraph={vi.fn()}
 				onLoadEarlierHistory={vi.fn()}
 				onNodePositionChange={vi.fn()}
-				onOpenMessageDetails={vi.fn()}
 				onResetNodePositions={vi.fn()}
 			/>
 		);
@@ -225,9 +225,9 @@ describe("SpaceGraph", () => {
 				hasEarlierHistory={false}
 				isLoadingEarlierHistory={false}
 				nodePositions={new Map()}
+				onJumpToMessageFromGraph={vi.fn()}
 				onLoadEarlierHistory={vi.fn()}
 				onNodePositionChange={vi.fn()}
-				onOpenMessageDetails={vi.fn()}
 				onResetNodePositions={vi.fn()}
 			/>
 		);
@@ -239,9 +239,9 @@ describe("SpaceGraph", () => {
 				hasEarlierHistory={false}
 				isLoadingEarlierHistory={false}
 				nodePositions={new Map()}
+				onJumpToMessageFromGraph={vi.fn()}
 				onLoadEarlierHistory={vi.fn()}
 				onNodePositionChange={vi.fn()}
-				onOpenMessageDetails={vi.fn()}
 				onResetNodePositions={vi.fn()}
 			/>
 		);
@@ -254,9 +254,9 @@ describe("SpaceGraph", () => {
 				hasEarlierHistory={false}
 				isLoadingEarlierHistory={false}
 				nodePositions={new Map()}
+				onJumpToMessageFromGraph={vi.fn()}
 				onLoadEarlierHistory={vi.fn()}
 				onNodePositionChange={vi.fn()}
-				onOpenMessageDetails={vi.fn()}
 				onResetNodePositions={vi.fn()}
 			/>
 		);
@@ -271,9 +271,9 @@ describe("SpaceGraph", () => {
 				hasEarlierHistory={false}
 				isLoadingEarlierHistory={false}
 				nodePositions={new Map([["message:source", { x: 900, y: 700 }]])}
+				onJumpToMessageFromGraph={vi.fn()}
 				onLoadEarlierHistory={vi.fn()}
 				onNodePositionChange={vi.fn()}
-				onOpenMessageDetails={vi.fn()}
 				onResetNodePositions={onResetNodePositions}
 			/>
 		);

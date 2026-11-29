@@ -41,8 +41,11 @@ not finish shows a neutral `Check delayed` and keeps the last known details;
 sign-in and controller health follow. The interface snapshot never decides
 `Can't start` on its own.
 
-Message details offers **Hand off** to continue work from its current readable
-message with another Agent. The current form requires a Project/repository and
+In a Space conversation or Thread, the message menu offers **Hand off** to
+continue work from that readable message with another Agent. Message details is
+not a separate surface: Working expands in place, published outcomes and
+eligible result recovery stay on the conversation, and Graph nodes navigate to
+the original message. The current form requires a Project/repository and
 published commit only when **Include a repository** is selected. By default it
 hands off a brief and optional shared-file revisions with no repository. Local
 receivers use an isolated Space-only Context. The receiver list follows the
@@ -60,9 +63,8 @@ a first submission; an uncertain submission keeps its original revision, payload
 and request identity for retry even if the source changes.
 Publication success is displayed as requested; existing message/Wake projections
 own execution and final delivery. A thread handoff retains that exact thread;
-a root message can also be handed off within its own thread. Project/repository
-fields are shared with the composer rather than opening a second modal over
-the Message details drawer.
+a root message can also be handed off within its own thread. Project/repository fields are shared with the composer. The handoff opens in
+the conversation on demand.
 
 `clients/web` is the App at `app.openmeld.ai` (Staging:
 `app.staging.openmeld.ai`). Its root enters the authenticated Organization
