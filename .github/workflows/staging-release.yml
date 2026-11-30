@@ -1,0 +1,54 @@
+name: OpenMeld Staging release
+run-name: Staging ${{ inputs.mode }} @ ${{ github.sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Plan without credentials, verify read-only, or deploy the exact selected main commit
+        type: choice
+        options: [plan, verify, deploy]
+        default: plan
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openmeld-staging-release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.repository == 'amplifthq/openmeld' && github.ref == 'refs/heads/main' && inputs.mode == 'plan'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node-pnpm
+      - run: node scripts/release/staging-github-actions.mjs plan
+
+  staging:
+    if: github.repository == 'amplifthq/openmeld' && github.ref == 'refs/heads/main' && (inputs.mode == 'verify' || inputs.mode == 'deploy')
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment: staging
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node-pnpm
+      - name: Verify or deploy existing Staging resources
+        env:
+          RELEASE_MODE: ${{ inputs.mode }}
+          OPENMELD_STAGING_CLOUDFLARE_ACCOUNT_ID: ${{ secrets.OPENMELD_STAGING_CLOUDFLARE_ACCOUNT_ID }}
+          OPENMELD_STAGING_CLOUDFLARE_API_TOKEN: ${{ secrets.OPENMELD_STAGING_CLOUDFLARE_API_TOKEN }}
+          OPENMELD_STAGING_POSTGRESQL_OPENMELD_MIGRATION_URL: ${{ inputs.mode == 'deploy' && secrets.OPENMELD_STAGING_POSTGRESQL_OPENMELD_MIGRATION_URL || '' }}
+          OPENMELD_STAGING_BETTER_AUTH_OPENMELD_SECRET: ${{ inputs.mode == 'deploy' && secrets.OPENMELD_STAGING_BETTER_AUTH_OPENMELD_SECRET || '' }}
+          OPENMELD_STAGING_WEB_OPENMELD_SPACE_ACCESS_COOKIE_SECRET: ${{ inputs.mode == 'deploy' && secrets.OPENMELD_STAGING_WEB_OPENMELD_SPACE_ACCESS_COOKIE_SECRET || '' }}
+          OPENMELD_STAGING_CLOUDFLARE_OPENMELD_AI_GATEWAY_TOKEN: ${{ inputs.mode == 'deploy' && secrets.OPENMELD_STAGING_CLOUDFLARE_OPENMELD_AI_GATEWAY_TOKEN || '' }}
+        run: node scripts/release/staging-github-actions.mjs "$RELEASE_MODE"
