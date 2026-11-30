@@ -314,6 +314,47 @@ publishes new input metadata only after both backend receivers are deployed.
 If a change requires Remote Agent's receiver before Core's sender, deploy the
 compatible Remote Agent scope first, then run the full guarded deployment.
 
+## GitHub Actions release lane (existing Staging)
+
+The **OpenMeld Staging release** workflow provides a Doppler-free lane for the
+registered Staging stack. The local Doppler lane and all production workflows
+are unchanged. This workflow does not bootstrap missing Workers, databases,
+Hyperdrive or domains. Do not use it to adopt a new Staging stack.
+
+Set up the repository's GitHub **staging** environment first. Set its deployment
+branch policy to **Selected branches and tags**, allow the branch `main` only,
+and do not add tag rules. Place these as environment secrets, not repository or
+organization secrets. Never reuse production deployment or application secrets.
+
+| Environment secret | Purpose |
+| --- | --- |
+| `OPENMELD_STAGING_CLOUDFLARE_ACCOUNT_ID` | Registered Cloudflare account |
+| `OPENMELD_STAGING_CLOUDFLARE_API_TOKEN` | Dedicated revocable Staging release token with required resource reads and deployment rights |
+| `OPENMELD_STAGING_POSTGRESQL_OPENMELD_MIGRATION_URL` | Direct TLS migration URL for the registered Staging branch and migration role; no query or fragment |
+| `OPENMELD_STAGING_BETTER_AUTH_OPENMELD_SECRET` | Existing Staging Auth secret; do not rotate during setup |
+| `OPENMELD_STAGING_WEB_OPENMELD_SPACE_ACCESS_COOKIE_SECRET` | Existing Staging Web cookie secret |
+| `OPENMELD_STAGING_CLOUDFLARE_OPENMELD_AI_GATEWAY_TOKEN` | Authorized Staging Remote Agent AI Gateway token |
+
+Actions → **OpenMeld Staging release** → **Run workflow** on `main`:
+
+1. **plan** (default) prints steps without reading secrets or contacting the cloud.
+2. **verify** checks existing cloud resources, the live Hyperdrive database target,
+   and hosted endpoints without migrating or deploying. It uses the two Cloudflare
+   environment secrets only; it does not verify database login or app behavior.
+3. **deploy** checks the Staging migration credential, verifies existing resources,
+   applies migrations and runtime grants, deploys only the seven Staging Workers,
+   and checks domain ownership and endpoint health. The workflow pins the dispatch
+   commit; it never deploys a PR branch and does not publish a CLI or Desktop build.
+   Use a signed-in disposable Space for feature acceptance after the run.
+
+The environment permits only `main` independently of the workflow's branch guards.
+Match new credentials against the documented Staging resource inventory and scope
+them as narrowly as Cloudflare and PlanetScale allow. Initial setup requires an
+authorized operator who can access those resources; this workflow does not grant
+provider privileges. For partial failures, check which stages took effect before
+re-running the original workflow attempt at the same commit. No original secret
+value should be posted in an issue, PR or chat.
+
 ## Secrets And Authority
 
 Staging uses only Doppler `stg` configs. The release credential is stored once
