@@ -52,7 +52,7 @@
     "entities": "^8.1.0",
     "hono": "^4.13.16",
     "ipaddr.js": "^2.5.0",
-    "protobufjs": "7.6.5",
+    "protobufjs": "7.6.6",
     "slackify-markdown": "5.0.0",
     "yaml": "2.9.1",
     "zod": "catalog:"
