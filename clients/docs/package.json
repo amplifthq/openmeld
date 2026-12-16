@@ -41,7 +41,7 @@
     "@vitejs/plugin-react": "5.2.0",
     "tailwindcss": "^4.1.18",
     "typescript": "npm:@typescript/typescript6@6.0.2",
-    "vite": "8.3.4",
+    "vite": "8.3.7",
     "wrangler": "catalog:"
   }
 }
