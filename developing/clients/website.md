@@ -220,8 +220,13 @@ path and query. Browser fragment inheritance is left intact. Unknown pages
 remain website 404s; they are not an arbitrary proxy.
 The retained `/desktop` page alias instead redirects directly to `/downloads`
 on the website origin. `/desktop/*` protocols still use the App service binding.
+Root-domain `/slack/oauth/start` and `/slack/identity/start` are treated as App
+pages: GET/HEAD return `307` to `APP_URL` with the same path and query and
+`Cache-Control: no-store`, and other methods return `405`. They are not forwarded
+through the `APP` binding, so Web always sets the host-only Slack OAuth state
+cookie on the App host where the browser completes authorization.
 
-Installers, `/api/auth/*`, `/v1/*`, downloads, managed skills, Slack OAuth start,
+Installers, `/api/auth/*`, `/v1/*`, downloads, managed skills,
 `/llms.txt`, and other enumerated protocols use the fixed `APP` service binding to the
 matching Web Worker. The original Request and streaming Response retain URL,
 method, body, cookies, Origin, Referer, Range, and upstream errors. There is no

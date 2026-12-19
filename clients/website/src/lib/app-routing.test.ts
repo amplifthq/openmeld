@@ -36,6 +36,41 @@ describe("website App boundary", () => {
 	});
 
 	it.each([
+		["GET", "/slack/oauth/start"],
+		["HEAD", "/slack/oauth/start"],
+		["GET", "/slack/identity/start"],
+		["HEAD", "/slack/identity/start"],
+	] as const)("redirects root-domain Slack start %s %s to the App host so the state cookie is set there", (method, path) => {
+		const query = "?organization=team&returnTo=%2Fo%2Fteam";
+		const fetch = vi.fn<Fetcher["fetch"]>();
+		const response = routeAppRequest(
+			new Request(`https://openmeld.ai${path}${query}`, { method }),
+			{ ...environment, APP: { fetch } }
+		) as Response;
+		expect(response.status).toBe(307);
+		expect(response.headers.get("Location")).toBe(
+			`https://app.openmeld.ai${path}${query}`
+		);
+		expect(response.headers.get("Cache-Control")).toBe("no-store");
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		"/slack/oauth/start",
+		"/slack/identity/start",
+	])("rejects non-navigation writes to root-domain %s", (path) => {
+		const fetch = vi.fn<Fetcher["fetch"]>();
+		const response = routeAppRequest(
+			new Request(`https://openmeld.ai${path}`, { method: "POST" }),
+			{ ...environment, APP: { fetch } }
+		) as Response;
+		expect(response.status).toBe(405);
+		expect(response.headers.get("Allow")).toBe("GET, HEAD");
+		expect(response.headers.get("Location")).toBeNull();
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it.each([
 		"/",
 		"/privacy",
 		"/terms",

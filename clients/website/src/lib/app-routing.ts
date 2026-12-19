@@ -7,8 +7,6 @@ const APP_PROTOCOL_PATHS = new Set([
 	"/llms.txt",
 	"/agent-interface/guide.md",
 	"/api/waitlist",
-	"/slack/oauth/start",
-	"/slack/identity/start",
 	"/manifest.json",
 	"/manifest.webmanifest",
 ]);
@@ -43,7 +41,9 @@ const APP_PAGES = new Set([
 	"/magic-link",
 	"/reset-password",
 	"/sign-up",
+	"/slack/identity/start",
 	"/slack/oauth/result",
+	"/slack/oauth/start",
 	"/verify-email",
 ]);
 
