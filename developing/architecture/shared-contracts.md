@@ -5319,6 +5319,14 @@ installation. Types derive from these schemas. Gateway must not hand-build a
 second state or installation contract, and Web result copy consumes the shared
 closed error-code set.
 
+For installation and member identity, Gateway sets a short-lived, host-only
+HttpOnly cookie on the Web start response with the Core-issued state. The
+registered Slack callback only redirects to the configured Web origin's
+`/v1/slack/oauth/complete` proxy. Gateway requires an interactive session and
+a matching browser cookie there before consuming state. The session user and
+human profile must match the consumed state before either code exchange.
+This prevents authorization in another browser from completing the request.
+
 When Core refuses Slack OAuth state creation or installation with
 `message_channel.organization_required`, Gateway preserves that diagnostic as
 the bounded Slack OAuth result `organization_required`. Web tells the user to
@@ -5328,14 +5336,15 @@ installation retry guidance.
 A workspace-ownership conflict returns the existing organization identifier to
 Gateway, never the organization name. Auth owns the membership-and-name lookup:
 Gateway may disclose the existing organization name and offer a move only when
-the installer is a member there. Non-members receive the closed generic conflict
+the installer can disconnect channels there. Other users receive the generic conflict
 without an organization identifier or name on the Web surface.
 
 An informed move is an OAuth retry, not an independent migration endpoint. The
 one-time Core-owned state binds the expected previous organization identifier;
 the installation payload carries it back only after Slack returns a fresh
-authorization code. Core still rechecks current owner/admin membership in the
-destination organization before writing.
+authorization code. Because a move disconnects the source, Core requires
+owner/admin permission in both organizations when issuing state and checks
+both again before installation. A role can change during Slack approval.
 
 The installation payload contains a short-lived Slack bot token and is
 sensitive even though it crosses an internal service binding. It must never be
@@ -5343,8 +5352,8 @@ logged, returned to Web, included in diagnostics, or persisted outside Core's
 encrypted workspace credential record.
 
 The installation payload keeps the two installer identities explicit:
-`installedByUserId` is the OpenMeld user identifier used for destination
-organization authorization, while `slackInstallerUserId` comes from Slack's
+`installedByUserId` identifies the OpenMeld user for authorization in both
+organizations during a move, while `slackInstallerUserId` comes from Slack's
 fresh `authed_user.id` and is used only for the welcome DM after a binding is
 created or moved to a different Organization. An unchanged reauthorization
 does not send another welcome. The Slack identifier remains optional at the

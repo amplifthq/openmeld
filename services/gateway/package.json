@@ -29,6 +29,7 @@
     "cf-typegen": "wrangler types -c ./wrangler.jsonc -c ../core/wrangler.jsonc -c ../auth/wrangler.jsonc --env-interface=CloudflareBindings && pnpm run typecheck"
   },
   "dependencies": {
+    "@openmeld/auth": "workspace:*",
     "@openmeld/gateway-contract": "workspace:*",
     "@openmeld/protocol": "workspace:*",
     "@openmeld/schemas": "workspace:*",

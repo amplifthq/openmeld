@@ -112,7 +112,11 @@ vi.mock("@openmeld/auth/server", async () => {
       const normalized = String(value ?? "").trim();
       return normalized.length > 0 ? normalized : null;
     },
-    resolveTrustedOrigins: vi.fn(() => ["http://localhost:3000"]),
+    resolveTrustedOrigins: (
+      await vi.importActual<
+        typeof import("../../../packages/auth/src/utils/trusted-origins")
+      >("../../../packages/auth/src/utils/trusted-origins")
+    ).resolveTrustedOrigins,
   };
 });
 
@@ -964,6 +968,45 @@ describe("auth session resolution", () => {
     expect(setPasswordResponse.status).toBe(200);
     expect(authMock.api.setPassword).toHaveBeenCalledTimes(1);
     expect(authMock.api.getSession).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["POST", "/api/auth/set-password"],
+    ["POST", "/v1/profiles/agents/managed/ensure"],
+    ["DELETE", "/v1/profiles/agent-id"],
+  ])("checks cookie origin before handling %s %s", async (method, path) => {
+    const app = createAuthWorkerTestApp();
+    for (const origin of [
+      undefined,
+      "null",
+      "https://untrusted.example",
+      "https://app.example.com",
+    ]) {
+      const response = await app.fetch(
+        new Request(`http://local${path}`, {
+          method,
+          headers: { cookie: "session=test", ...(origin ? { origin } : {}) },
+        }),
+        {
+          ...TEST_ENV,
+          WEB_APP_URL: "https://app.example.com",
+          BETTER_AUTH_URL: "https://auth.example.com",
+        },
+        TEST_EXECUTION_CONTEXT
+      );
+      if (origin === "https://app.example.com") {
+        // No password body or authenticated profile session was supplied.
+        expect(response.status).toBe(
+          path === "/api/auth/set-password" ? 400 : 401
+        );
+        continue;
+      }
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({
+        code: "auth.invalid_origin",
+      });
+    }
+    expect(authMock.api.setPassword).not.toHaveBeenCalled();
   });
 
   it("preserves HTTPException responses in app.onError", async () => {

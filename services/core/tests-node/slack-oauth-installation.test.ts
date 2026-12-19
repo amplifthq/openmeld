@@ -182,7 +182,7 @@ describe("Slack OAuth installation", () => {
     ).resolves.toEqual({ status: "unchanged" });
     expect(fetchMock).not.toHaveBeenCalled();
   });
-  it("queues fresh trust-first preparation when a workspace moves organizations", async () => {
+  it("requires current source permission before moving a workspace and queuing preparation", async () => {
     await installSlackWorkspaceFromOAuth({
       actorProfileId: "22222222-2222-4222-8222-222222222222",
       auditEntryId: "audit-old",
@@ -196,16 +196,34 @@ describe("Slack OAuth installation", () => {
       slackTeamId: "T_WORKSPACE",
     });
     await insertOrganizationOwner(harness);
+    await harness.query({
+      text: `INSERT INTO "openmeld"."members" (id, organization_id, user_id, role, created_at)
+        VALUES ('source-member', 'org-old', $1, 'member', $2)`,
+      values: [RPC_INSTALLATION_INPUT.installedByUserId, NOW_MS],
+    });
+    const move = () =>
+      rpcInstallSlackWorkspaceFromOAuth(createRpcEnv(harness), {
+        ...RPC_INSTALLATION_INPUT,
+        moveFromOrganizationId: "org-old",
+      });
+    await expect(move()).rejects.toMatchObject({
+      code: "organization.role_required",
+      status: 403,
+    });
+    await expect(
+      readRemoteAgentSlackWorkspaceBinding({
+        db: harness.db,
+        slackTeamId: RPC_INSTALLATION_INPUT.slackTeamId,
+      })
+    ).resolves.toMatchObject({ organizationId: "org-old" });
+    await harness.query({
+      text: `UPDATE "openmeld"."members" SET role = 'admin' WHERE id = 'source-member'`,
+    });
     const fetchMock = vi.fn((..._args: Parameters<typeof fetch>) =>
       Promise.resolve(Response.json(SLACK_MESSAGE_SUCCESS_RESPONSE))
     );
     vi.stubGlobal("fetch", fetchMock);
-    await expect(
-      rpcInstallSlackWorkspaceFromOAuth(createRpcEnv(harness), {
-        ...RPC_INSTALLATION_INPUT,
-        moveFromOrganizationId: "org-old",
-      })
-    ).resolves.toEqual({ status: "moved" });
+    await expect(move()).resolves.toEqual({ status: "moved" });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(await readWelcomePreparation(harness)).toMatchObject({
       message_kind: "moved",

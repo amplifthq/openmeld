@@ -105,6 +105,11 @@ describe("Slack OAuth routes", () => {
       [...SLACK_BOT_SCOPES].sort()
     );
     expect(location.searchParams.get("state")).toBe(OAUTH_STATE);
+    const cookie = response.headers.get("set-cookie");
+    expect(cookie).toContain(`__Host-openmeld_slack_state=${OAUTH_STATE}`);
+    expect(cookie).toContain("HttpOnly");
+    expect(cookie).toContain("Secure");
+    expect(cookie).toContain("SameSite=Lax");
     expect(location.searchParams.has("team")).toBe(false);
     expect(coreRpc.createSlackOAuthState).toHaveBeenCalledWith({
       context: expect.objectContaining({
@@ -140,6 +145,7 @@ describe("Slack OAuth routes", () => {
     );
     expect(location.searchParams.get("scope")).toBe("openid email profile");
     expect(location.searchParams.get("state")).toBe(IDENTITY_STATE);
+    expect(response.headers.get("set-cookie")).toContain(IDENTITY_STATE);
     expect(location.searchParams.get("team")).toBe("T9TK3CUKW");
     expect(coreRpc.createSlackOAuthState).toHaveBeenCalledWith({
       context: expect.any(Object),
@@ -147,12 +153,12 @@ describe("Slack OAuth routes", () => {
     });
   });
 
-  it("starts a confirmed move only for a member of the previous organization", async () => {
+  it("starts a confirmed move for an admin of the previous organization", async () => {
     const { authRpc, coreRpc, env } = makeEnv({
       previousOrganizationMembership: {
         organizationId: "org-other",
         organizationName: "Previous Org",
-        role: "member",
+        role: "admin",
         status: "member",
       },
     });
@@ -174,9 +180,17 @@ describe("Slack OAuth routes", () => {
     });
   });
 
-  it("rejects a confirmed move retry for a non-member", async () => {
+  it.each([
+    { status: "not_member" },
+    {
+      status: "member",
+      role: "member",
+      organizationId: "org-secret",
+      organizationName: "Secret",
+    },
+  ])("rejects a confirmed move without source permission ($status)", async (previousOrganizationMembership) => {
     const { authRpc, coreRpc, env } = makeEnv({
-      previousOrganizationMembership: { status: "not_member" },
+      previousOrganizationMembership,
     });
 
     const response = await app.fetch(
@@ -265,15 +279,15 @@ describe("Slack OAuth routes", () => {
     vi.stubGlobal("fetch", slackFetch);
     const { coreRpc, env } = makeEnv();
 
-    const response = await app.fetch(
-      new Request(
-        `https://gateway.test/slack/oauth/callback?code=temporary-code&state=${OAUTH_STATE}`
-      ),
-      env,
-      TEST_EXECUTION_CONTEXT
+    const callback = await callbackRequest(env, OAUTH_STATE);
+    const target = new URL(callback.url);
+    expect(target.origin + target.pathname).toBe(
+      "https://openmeld.test/v1/slack/oauth/complete"
     );
+    const response = await app.fetch(callback, env, TEST_EXECUTION_CONTEXT);
 
     expect(response.status).toBe(302);
+    expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
     expect(requireLocation(response)).toBe(
       "https://openmeld.test/o/acme/center-agent/channels?slack_oauth=connected"
     );
@@ -349,9 +363,7 @@ describe("Slack OAuth routes", () => {
     });
 
     const response = await app.fetch(
-      new Request(
-        `https://gateway.test/slack/oauth/callback?code=temporary-code&state=${IDENTITY_STATE}`
-      ),
+      await callbackRequest(env, IDENTITY_STATE),
       env,
       TEST_EXECUTION_CONTEXT
     );
@@ -370,7 +382,7 @@ describe("Slack OAuth routes", () => {
     expect(coreRpc.installSlackWorkspaceFromOAuth).not.toHaveBeenCalled();
   });
 
-  it("offers an informed move when the installer belongs to the previous organization", async () => {
+  it("offers an informed move to an owner of the previous organization", async () => {
     const { env } = makeEnv({
       installationResult: {
         existing: {
@@ -384,7 +396,7 @@ describe("Slack OAuth routes", () => {
       previousOrganizationMembership: {
         organizationId: "org-other",
         organizationName: "Previous Org",
-        role: "member",
+        role: "owner",
         status: "member",
       },
     });
@@ -406,9 +418,7 @@ describe("Slack OAuth routes", () => {
     );
 
     const response = await app.fetch(
-      new Request(
-        `https://gateway.test/slack/oauth/callback?code=temporary-code&state=${OAUTH_STATE}`
-      ),
+      await callbackRequest(env, OAUTH_STATE),
       env,
       TEST_EXECUTION_CONTEXT
     );
@@ -440,9 +450,7 @@ describe("Slack OAuth routes", () => {
     );
 
     const response = await app.fetch(
-      new Request(
-        `https://gateway.test/slack/oauth/callback?code=temporary-code&state=${OAUTH_STATE}`
-      ),
+      await callbackRequest(env, OAUTH_STATE),
       env,
       TEST_EXECUTION_CONTEXT
     );
@@ -452,7 +460,15 @@ describe("Slack OAuth routes", () => {
     );
   });
 
-  it("does not disclose the previous organization to a non-member", async () => {
+  it.each([
+    { status: "not_member" },
+    {
+      status: "member",
+      role: "member",
+      organizationId: "org-secret",
+      organizationName: "Secret",
+    },
+  ])("does not offer a move without source permission ($status)", async (previousOrganizationMembership) => {
     const { env } = makeEnv({
       installationResult: {
         existing: {
@@ -463,7 +479,7 @@ describe("Slack OAuth routes", () => {
         },
         status: "workspace_already_bound",
       },
-      previousOrganizationMembership: { status: "not_member" },
+      previousOrganizationMembership,
     });
     vi.stubGlobal(
       "fetch",
@@ -483,9 +499,7 @@ describe("Slack OAuth routes", () => {
     );
 
     const response = await app.fetch(
-      new Request(
-        `https://gateway.test/slack/oauth/callback?code=temporary-code&state=${OAUTH_STATE}`
-      ),
+      await callbackRequest(env, OAUTH_STATE),
       env,
       TEST_EXECUTION_CONTEXT
     );
@@ -527,9 +541,7 @@ describe("Slack OAuth routes", () => {
     );
 
     const response = await app.fetch(
-      new Request(
-        `https://gateway.test/slack/oauth/callback?code=temporary-code&state=${OAUTH_STATE}`
-      ),
+      await callbackRequest(env, OAUTH_STATE),
       env,
       TEST_EXECUTION_CONTEXT
     );
@@ -542,15 +554,72 @@ describe("Slack OAuth routes", () => {
     );
   });
 
+  it.each([
+    OAUTH_STATE,
+    IDENTITY_STATE,
+  ])("rejects another user's callback before exchange for %s", async (state) => {
+    const { coreRpc, env } = makeEnv({
+      stateResult: {
+        actorProfileId: HUMAN_PROFILE_ID,
+        moveFromOrganizationId: null,
+        organizationId: "org-1",
+        purpose:
+          state === IDENTITY_STATE ? "member_identity" : "organization_install",
+        returnPath: RETURN_PATH,
+        status: "valid",
+        userId: "other-user",
+      },
+    });
+    const exchange = vi.fn();
+    vi.stubGlobal("fetch", exchange);
+    const response = await app.fetch(
+      await callbackRequest(env, state),
+      env,
+      TEST_EXECUTION_CONTEXT
+    );
+    expect(coreRpc.consumeSlackOAuthState).toHaveBeenCalled();
+    expect(requireLocation(response)).toContain(
+      "slack_oauth_error=invalid_state"
+    );
+    expect(exchange).not.toHaveBeenCalled();
+    expect(coreRpc.installSlackWorkspaceFromOAuth).not.toHaveBeenCalled();
+    expect(coreRpc.issueSlackIdentityLinkFromOAuth).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "",
+    "other-state",
+  ])("rejects missing or unrelated browser state (%s) before consumption", async (cookieState) => {
+    const { coreRpc, env } = makeEnv();
+    const response = await app.fetch(
+      await callbackRequest(env, OAUTH_STATE, cookieState),
+      env,
+      TEST_EXECUTION_CONTEXT
+    );
+    expect(requireLocation(response)).toContain(
+      "slack_oauth_error=invalid_state"
+    );
+    expect(coreRpc.consumeSlackOAuthState).not.toHaveBeenCalled();
+  });
+
+  it("requires a signed-in browser to finish OAuth", async () => {
+    const { coreRpc, env } = makeEnv({ authenticated: false });
+    const response = await app.fetch(
+      await callbackRequest(env, OAUTH_STATE),
+      env,
+      TEST_EXECUTION_CONTEXT
+    );
+    expect(response.status).toBe(401);
+    expect(coreRpc.consumeSlackOAuthState).not.toHaveBeenCalled();
+  });
+
   it("rejects an invalid or replayed state before calling Slack", async () => {
     const { coreRpc, env } = makeEnv({ stateResult: { status: "invalid" } });
     const slackFetch = vi.fn();
     vi.stubGlobal("fetch", slackFetch);
 
     const response = await app.fetch(
-      new Request(
-        `https://gateway.test/slack/oauth/callback?code=temporary-code&state=${OAUTH_STATE}`
-      ),
+      await callbackRequest(env, OAUTH_STATE),
       env,
       TEST_EXECUTION_CONTEXT
     );
@@ -570,9 +639,7 @@ describe("Slack OAuth routes", () => {
     vi.stubGlobal("fetch", slackFetch);
 
     const response = await app.fetch(
-      new Request(
-        `https://gateway.test/slack/oauth/callback?code=temporary-code&state=${OAUTH_STATE}`
-      ),
+      await callbackRequest(env, OAUTH_STATE),
       env,
       TEST_EXECUTION_CONTEXT
     );
@@ -584,6 +651,25 @@ describe("Slack OAuth routes", () => {
     expect(coreRpc.installSlackWorkspaceFromOAuth).not.toHaveBeenCalled();
   });
 });
+
+async function callbackRequest(
+  env: ReturnType<typeof makeEnv>["env"],
+  state: string,
+  cookieState = state
+) {
+  const redirect = await app.fetch(
+    new Request(
+      `https://gateway.test/slack/oauth/callback?code=temporary-code&state=${state}`
+    ),
+    env,
+    TEST_EXECUTION_CONTEXT
+  );
+  return new Request(requireLocation(redirect), {
+    headers: cookieState
+      ? { cookie: `__Host-openmeld_slack_state=${cookieState}` }
+      : {},
+  });
+}
 
 function readManifestBotScopes(): string[] {
   const botScopeBlock = SLACK_MANIFEST_BOT_SCOPE_BLOCK_PATTERN.exec(
@@ -666,6 +752,7 @@ function makeEnv(input?: {
     claims: {
       activeOrganizationId: "org-1",
       authMethod: authenticated ? "session" : "none",
+      credentialKind: "interactive_session",
       authenticated,
       callerPrincipalId: authenticated ? "user-1" : undefined,
       ownerIds: authenticated ? ["user-1"] : [],
