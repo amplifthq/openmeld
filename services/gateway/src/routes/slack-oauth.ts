@@ -1,4 +1,5 @@
-import { SLACK_BOT_SCOPES } from "@openmeld/schemas";
+import { memberRoleHasOrganizationPermission } from "@openmeld/auth/organization-policy";
+import { SLACK_BOT_SCOPES, slackOAuthStateSchema } from "@openmeld/schemas";
 import type {
   SlackOAuthErrorCode,
   SlackOAuthOrganizationMembershipInput,
@@ -8,6 +9,7 @@ import type {
 } from "@openmeld/schemas/types";
 
 import type { Context, Hono } from "hono";
+import { getCookie, setCookie } from "hono/cookie";
 import type { HonoBindings } from "../lib/bindings";
 import {
   exchangeSlackIdentityCode,
@@ -59,7 +61,7 @@ export function registerSlackOAuthRoutes(app: Hono<HonoBindings>): void {
     authorizeUrl.searchParams.set("scope", "openid email profile");
     authorizeUrl.searchParams.set("state", state.state);
     authorizeUrl.searchParams.set("team", state.slackTeamId);
-    return c.redirect(authorizeUrl.toString(), 302);
+    return redirectToSlack(c, authorizeUrl, state);
   });
 
   app.get("/slack/oauth/start", async (c) => {
@@ -84,7 +86,7 @@ export function registerSlackOAuthRoutes(app: Hono<HonoBindings>): void {
         organizationId: moveFromOrganizationId,
         userId,
       });
-      if (membership.status !== "member") {
+      if (!canMoveSlackWorkspace(membership, moveFromOrganizationId)) {
         return redirectToSlackOAuthResult(c, {
           error: "workspace_already_bound",
         });
@@ -116,10 +118,67 @@ export function registerSlackOAuthRoutes(app: Hono<HonoBindings>): void {
     authorizeUrl.searchParams.set("redirect_uri", configuration.redirectUri);
     authorizeUrl.searchParams.set("scope", SLACK_BOT_SCOPES.join(","));
     authorizeUrl.searchParams.set("state", state.state);
-    return c.redirect(authorizeUrl.toString(), 302);
+    return redirectToSlack(c, authorizeUrl, state);
   });
 
-  app.get("/slack/oauth/callback", handleSlackOAuthCallback);
+  // Slack returns to Gateway. The host-only start cookie belongs to Web,
+  // so finish through Web's authenticated /v1 proxy, including in local dev.
+  app.get("/slack/oauth/callback", (c) => {
+    const web = normalizeHttpUrl(c.env.WEB_APP_URL);
+    if (!web) {
+      return c.text("OpenMeld Web is not configured.", 503);
+    }
+    const target = new URL("/v1/slack/oauth/complete", web);
+    for (const key of ["state", "code", "error"]) {
+      const value = c.req.query(key);
+      if (value) {
+        target.searchParams.set(key, value);
+      }
+    }
+    c.header("Cache-Control", "no-store");
+    c.header("Referrer-Policy", "no-referrer");
+    return c.redirect(target.toString(), 302);
+  });
+  app.get("/v1/slack/oauth/complete", handleSlackOAuthCallback);
+}
+
+function canMoveSlackWorkspace(
+  membership: SlackOAuthOrganizationMembershipResult,
+  organizationId: string
+): membership is Extract<
+  SlackOAuthOrganizationMembershipResult,
+  { status: "member" }
+> {
+  return (
+    membership.status === "member" &&
+    membership.organizationId === organizationId &&
+    memberRoleHasOrganizationPermission(membership.role, {
+      channel: ["disconnect"],
+    })
+  );
+}
+
+function slackCookie(c: Context<HonoBindings>) {
+  const secure = new URL(c.env.WEB_APP_URL).protocol === "https:";
+  const name = `${secure ? "__Host-" : ""}openmeld_slack_state`;
+  return {
+    name,
+    options: { httpOnly: true, path: "/", sameSite: "Lax", secure } as const,
+  };
+}
+
+function redirectToSlack(
+  c: Context<HonoBindings>,
+  url: URL,
+  state: SlackOAuthStateCreateResponse
+): Response {
+  const { name, options } = slackCookie(c);
+  setCookie(c, name, state.state, {
+    ...options,
+    maxAge: Math.ceil((state.expiresAtMs - Date.now()) / 1000),
+  });
+  c.header("Cache-Control", "no-store");
+  return c.redirect(url.toString(), 302);
 }
 
 type ValidSlackOAuthState = Extract<
@@ -130,6 +189,8 @@ type ValidSlackOAuthState = Extract<
 async function handleSlackOAuthCallback(
   c: Context<HonoBindings>
 ): Promise<Response> {
+  c.header("Cache-Control", "no-store");
+  c.header("Referrer-Policy", "no-referrer");
   const stateResolution = await resolveSlackOAuthCallbackState(c);
   if ("response" in stateResolution) {
     return stateResolution.response;
@@ -223,12 +284,27 @@ async function finishSlackIdentityAuthorization(
 async function resolveSlackOAuthCallbackState(
   c: Context<HonoBindings>
 ): Promise<{ response: Response } | { state: ValidSlackOAuthState }> {
-  const rawState = normalizeOptionalText(c.req.query("state"));
+  const parsed = slackOAuthStateSchema.safeParse(c.req.query("state"));
+  if (
+    !parsed.success ||
+    c.var.authClaims.credentialKind !== "interactive_session"
+  ) {
+    return {
+      response: redirectToSlackOAuthResult(c, { error: "invalid_state" }),
+    };
+  }
+  const { name, options } = slackCookie(c);
+  if (getCookie(c, name) !== parsed.data) {
+    return {
+      response: redirectToSlackOAuthResult(c, { error: "invalid_state" }),
+    };
+  }
+  setCookie(c, name, "", { ...options, maxAge: 0 });
   let consumedState: SlackOAuthStateConsumeResponse;
   try {
-    consumedState = rawState
-      ? await c.var.coreRpc.consumeSlackOAuthState({ state: rawState })
-      : { status: "invalid" };
+    consumedState = await c.var.coreRpc.consumeSlackOAuthState({
+      state: parsed.data,
+    });
   } catch (error) {
     console.warn("[gateway.slack.oauth_state_validation_failed]", {
       error: toSafeOAuthErrorMessage(error),
@@ -250,6 +326,14 @@ async function resolveSlackOAuthCallbackState(
       response: redirectToManagement(c, consumedState.returnPath, {
         error: "expired_state",
       }),
+    };
+  }
+  if (
+    consumedState.userId !== c.var.authClaims.callerPrincipalId ||
+    consumedState.actorProfileId !== c.var.resolvedProfile.openMeldProfileId
+  ) {
+    return {
+      response: redirectToSlackOAuthResult(c, { error: "invalid_state" }),
     };
   }
   return { state: consumedState };
@@ -317,7 +401,9 @@ async function finishSlackOAuthInstallation(
         organizationId: installation.existing.organizationId,
         userId: input.state.userId,
       });
-      if (membership.status === "member") {
+      if (
+        canMoveSlackWorkspace(membership, installation.existing.organizationId)
+      ) {
         return redirectToManagement(c, input.state.returnPath, {
           moveRequired: {
             organizationId: membership.organizationId,

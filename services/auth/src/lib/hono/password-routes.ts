@@ -1,6 +1,7 @@
 import { setAuthPasswordBodySchema } from "@openmeld/schemas";
 import type { Hono } from "hono";
 import type { AppContext } from "../context";
+import { requireTrustedCookieOrigin } from "../middlewares/trusted-origin";
 
 const INVALID_INPUT_RESPONSE = {
   code: "auth.invalid_input",
@@ -9,7 +10,7 @@ const INVALID_INPUT_RESPONSE = {
 } as const;
 
 export function registerPasswordRoutes(app: Hono<AppContext>) {
-  app.post("/api/auth/set-password", async (c) => {
+  app.post("/api/auth/set-password", requireTrustedCookieOrigin, async (c) => {
     const bodyResult = setAuthPasswordBodySchema.safeParse(
       await c.req.json().catch(() => null)
     );

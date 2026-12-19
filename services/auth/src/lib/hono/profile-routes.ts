@@ -247,39 +247,43 @@ export function registerProfileRoutes(app: Hono<AppContext>) {
       }
     }
   );
-  app.post(`${PROFILE_ROUTE_BASE}/agents/managed/ensure`, async (c) => {
-    const authenticated = requireAuthenticatedUser(c);
-    if (!authenticated.ok) {
-      return authenticated.response;
+  app.post(
+    `${PROFILE_ROUTE_BASE}/agents/managed/ensure`,
+    requireTrustedCookieOrigin,
+    async (c) => {
+      const authenticated = requireAuthenticatedUser(c);
+      if (!authenticated.ok) {
+        return authenticated.response;
+      }
+      try {
+        const body = parseEnsureManagedAgentProfileRequestBody(
+          await readJsonBody(c)
+        );
+        const profile = await c.var.profileService.ensureManagedAgentProfile({
+          ownerUserId: String(authenticated.user.id),
+          organizationId: await resolveAgentProfileOrganizationId({
+            db: getPostgresDatabase(c.env),
+            headers: c.req.raw.headers,
+            sessionActiveOrganizationId: readSessionActiveOrganizationId(c),
+            userId: String(authenticated.user.id),
+          }),
+          createdByUserId: String(authenticated.user.id),
+          creatorProfileId: body.creatorProfileId,
+          managedRole: body.managedRole,
+          profileName: body.profileName,
+        });
+        return c.json({
+          ok: true,
+          profile: toProfileView(profile, {
+            ownerName: normalizeOptionalText(authenticated.user.name),
+          }),
+        });
+      } catch (error) {
+        const failure = toProfileHttpErrorResponse(error);
+        return c.json(failure.body, failure.status);
+      }
     }
-    try {
-      const body = parseEnsureManagedAgentProfileRequestBody(
-        await readJsonBody(c)
-      );
-      const profile = await c.var.profileService.ensureManagedAgentProfile({
-        ownerUserId: String(authenticated.user.id),
-        organizationId: await resolveAgentProfileOrganizationId({
-          db: getPostgresDatabase(c.env),
-          headers: c.req.raw.headers,
-          sessionActiveOrganizationId: readSessionActiveOrganizationId(c),
-          userId: String(authenticated.user.id),
-        }),
-        createdByUserId: String(authenticated.user.id),
-        creatorProfileId: body.creatorProfileId,
-        managedRole: body.managedRole,
-        profileName: body.profileName,
-      });
-      return c.json({
-        ok: true,
-        profile: toProfileView(profile, {
-          ownerName: normalizeOptionalText(authenticated.user.name),
-        }),
-      });
-    } catch (error) {
-      const failure = toProfileHttpErrorResponse(error);
-      return c.json(failure.body, failure.status);
-    }
-  });
+  );
   app.post(
     `${PROFILE_ROUTE_BASE}/humans`,
     requireTrustedCookieOrigin,
@@ -345,46 +349,50 @@ export function registerProfileRoutes(app: Hono<AppContext>) {
       }
     }
   );
-  app.delete(`${PROFILE_ROUTE_BASE}/:openMeldProfileId`, async (c) => {
-    const authenticated = requireAuthenticatedUser(c);
-    if (!authenticated.ok) {
-      return authenticated.response;
-    }
-    const openMeldProfileId = c.req.param("openMeldProfileId");
-    const guard = await guardAgentProfileDeletion(c, {
-      profileId: openMeldProfileId,
-      user: authenticated.user,
-    });
-    if (guard instanceof Response) {
-      return guard;
-    }
-    let profile: Awaited<
-      ReturnType<typeof c.var.profileService.deleteProfileForOwner>
-    >;
-    try {
-      profile = await c.var.profileService.deleteProfileForOwner({
-        ownerUserId: String(authenticated.user.id),
+  app.delete(
+    `${PROFILE_ROUTE_BASE}/:openMeldProfileId`,
+    requireTrustedCookieOrigin,
+    async (c) => {
+      const authenticated = requireAuthenticatedUser(c);
+      if (!authenticated.ok) {
+        return authenticated.response;
+      }
+      const openMeldProfileId = c.req.param("openMeldProfileId");
+      const guard = await guardAgentProfileDeletion(c, {
         profileId: openMeldProfileId,
+        user: authenticated.user,
       });
-    } catch (error) {
-      const failure = toProfileHttpErrorResponse(error);
-      await guard.record("failed", failure.body.code);
-      return c.json(failure.body, failure.status);
+      if (guard instanceof Response) {
+        return guard;
+      }
+      let profile: Awaited<
+        ReturnType<typeof c.var.profileService.deleteProfileForOwner>
+      >;
+      try {
+        profile = await c.var.profileService.deleteProfileForOwner({
+          ownerUserId: String(authenticated.user.id),
+          profileId: openMeldProfileId,
+        });
+      } catch (error) {
+        const failure = toProfileHttpErrorResponse(error);
+        await guard.record("failed", failure.body.code);
+        return c.json(failure.body, failure.status);
+      }
+      await guard.record("succeeded");
+      try {
+        await reconcileDeletedAgentProfileMemberships(c.env, profile);
+        return c.json({
+          ok: true,
+          profile: toProfileView(profile, {
+            ownerName: normalizeOptionalText(authenticated.user.name),
+          }),
+        });
+      } catch (error) {
+        const failure = toProfileHttpErrorResponse(error);
+        return c.json(failure.body, failure.status);
+      }
     }
-    await guard.record("succeeded");
-    try {
-      await reconcileDeletedAgentProfileMemberships(c.env, profile);
-      return c.json({
-        ok: true,
-        profile: toProfileView(profile, {
-          ownerName: normalizeOptionalText(authenticated.user.name),
-        }),
-      });
-    } catch (error) {
-      const failure = toProfileHttpErrorResponse(error);
-      return c.json(failure.body, failure.status);
-    }
-  });
+  );
 }
 function resolveDirectAgentProfileCreationSource(
   headers: Headers

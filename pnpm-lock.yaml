@@ -1891,6 +1891,9 @@ importers:
 
   services/gateway:
     dependencies:
+      '@openmeld/auth':
+        specifier: workspace:*
+        version: link:../../packages/auth
       '@openmeld/gateway-contract':
         specifier: workspace:*
         version: link:../../packages/gateway-contract

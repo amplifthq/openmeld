@@ -11859,6 +11859,27 @@ export async function rpcConnectCenterAgentSlackWorkspace(
   }
   return validated.data;
 }
+async function requireSlackWorkspaceAdmin(
+  env: CoreBindings,
+  organizationId: string,
+  userId: string,
+  requestId: string | null
+): Promise<void> {
+  const authorization = await resolveOrganizationOwnerOrAdminMembership({
+    env,
+    organizationId,
+    requestId,
+    userId,
+  });
+  if (!authorization.ok) {
+    throw createCoreRpcHttpError({
+      code: authorization.code,
+      reason: authorization.message,
+      status: authorization.status,
+    });
+  }
+}
+
 export async function rpcCreateSlackOAuthState(
   env: CoreBindings,
   input: CreateSlackOAuthStateInput
@@ -11930,10 +11951,21 @@ export async function rpcCreateSlackOAuthState(
       code: "organization.context_unavailable",
     });
   }
+  const moveFromOrganizationId = normalizeOptionalText(
+    input.moveFromOrganizationId
+  );
+  if (moveFromOrganizationId) {
+    await requireSlackWorkspaceAdmin(
+      env,
+      moveFromOrganizationId,
+      activeOrganization.userId,
+      context.actorContext.requestId
+    );
+  }
   const result = await createSlackOAuthState({
     actorProfileId,
     db,
-    moveFromOrganizationId: normalizeOptionalText(input.moveFromOrganizationId),
+    moveFromOrganizationId,
     nowMs: Date.now(),
     organizationId: activeOrganization.organizationId,
     purpose,
@@ -11979,18 +12011,22 @@ export async function rpcInstallSlackWorkspaceFromOAuth(
     });
   }
   const db = requireCenterAgentDb(env);
-  const authorization = await resolveOrganizationOwnerOrAdminMembership({
+  const { organizationId, moveFromOrganizationId, installedByUserId } =
+    parsed.data;
+  await requireSlackWorkspaceAdmin(
     env,
-    organizationId: parsed.data.organizationId,
-    requestId: null,
-    userId: parsed.data.installedByUserId,
-  });
-  if (!authorization.ok) {
-    throw createCoreRpcHttpError({
-      code: authorization.code,
-      reason: authorization.message,
-      status: authorization.status,
-    });
+    organizationId,
+    installedByUserId,
+    null
+  );
+  // Roles can change while Slack is displaying the authorization prompt.
+  if (moveFromOrganizationId) {
+    await requireSlackWorkspaceAdmin(
+      env,
+      moveFromOrganizationId,
+      installedByUserId,
+      null
+    );
   }
   await requireOrganizationForMessageChannels({
     env,

@@ -2796,18 +2796,21 @@ In an Organization, `Connect Slack` presents `Add to Slack` as the primary path;
 the action becomes `Manage Slack`. The browser
 uses the same-origin `/slack/oauth/start` route so its OpenMeld session reaches
 Gateway through the existing allowlisted proxy; Slack then owns workspace
-selection and approval. A successful callback and any failure with a verified
+selection and approval. Gateway returns the browser to the same Web origin
+through `/v1/slack/oauth/complete` to check the start cookie and signed-in
+account. Starting another Slack authorization in that browser replaces the
+previous cookie. A successful callback and any failure with a verified
 state return to the Workspace Channels page with a closed result code that
 Web translates into one clear outcome and one next action. An invalid state, or
 a state Core cannot verify, must not supply navigation authority; Gateway sends
 those failures to the dedicated `/slack/oauth/result` page instead.
 
 When Slack returns a workspace already connected elsewhere, Gateway asks Auth
-whether the installer belongs to that previous organization. A member who is
-still an owner/admin of the destination sees both organization names and an
+for the installer's role in the previous organization. Only an owner or admin
+in both organizations sees both organization names and an
 explicit `Move workspace` confirmation explaining that Slack messages will stop
 routing to the previous organization. Confirming starts a new Slack OAuth flow.
-A non-member never receives the previous organization name and is told to ask
+Anyone without source permission receives no previous organization name and is told to ask
 the administrator who originally connected that workspace for help.
 After Core completes the move, the Slack installer receives the same fresh
 trust-first treatment as a first connection because the destination
