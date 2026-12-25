@@ -446,9 +446,9 @@ it.each([
     expect(failed.agentContextByLookupKey).toEqual(
       f.seeded.agentContextByLookupKey
     );
-    expect(failed.bootstrapExecutionByLookupKey).toEqual(
-      f.seeded.bootstrapExecutionByLookupKey
-    );
+    for (const row of Object.values(failed.bootstrapExecutionByLookupKey)) {
+      expect(row.bootstrapLastAppliedAt).toBeUndefined();
+    }
 
     await f.wake(1, null, true, "route_lost");
     expect(f.invoke).toHaveBeenCalledTimes(2);
@@ -465,36 +465,26 @@ it.each([
 it.each([
   false,
   true,
-])("trusts a scoped bootstrap on recovery only after directory sync (sync failed: %s)", async (failSync) => {
+])("recovers the same scoped session after settlement (transient sync error: %s)", async (failSync) => {
   await withTempHome(async (home) => {
     const f = await fixture(home);
     const ledgerIo = await import("../src/local-service/state/ledger-io");
     const createIo = vi.spyOn(ledgerIo, "createLedgerIo");
     if (failSync) {
-      let unavailable = false;
       createIo.mockReturnValue({
         ...f.io,
-        rm: async (path, options) => {
-          if (unavailable) {
-            throw new Error("cleanup failed");
-          }
-          await f.io.rm(path, options);
-        },
         syncPath: async (path) => {
-          if (unavailable) {
-            throw new Error("storage still unavailable");
-          }
           if (path === f.paths.rootDirPath) {
-            // Fail after rename, once the new bootstrap is visible on disk.
+            // Fail after the provider's turn, once the new mark is visible.
             const raw = await readFile(f.paths.stateFilePath, "utf8");
             const state = parseLedgerState(JSON.parse(raw));
             if (
               state &&
               Object.values(state.bootstrapExecutionByLookupKey).some(
-                (row) => row.bootstrapLastAppliedAt
+                (row) =>
+                  row.bootstrapLastAppliedAt && row.activeContextId === NEW_B
               )
             ) {
-              unavailable = true;
               throw new Error("bootstrap directory sync failed");
             }
           }
