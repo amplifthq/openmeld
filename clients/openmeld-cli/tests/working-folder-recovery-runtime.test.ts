@@ -9,6 +9,7 @@ import {
   buildRuntimeWorkspaceFingerprint,
   commitResolvedAgentContext,
   loadLedgerState,
+  parseLedgerState,
   withLedgerStateTransaction,
 } from "@openmeld/local-execution";
 import {
@@ -34,7 +35,7 @@ import { runSpaceActionReply } from "../src/space/action-command";
 import { withTempHome } from "./helpers/fs";
 
 // Only external boundaries are replaced: native OpenCode storage/invocation,
-// cloud reads, and the transport peer answering questions/accepting results.
+// cloud reads, the transport peer and injected file system failures.
 const { readNativeSessions } = vi.hoisted(() => ({
   readNativeSessions: vi.fn<typeof readOpenCodeSessionRows>(),
 }));
@@ -458,6 +459,71 @@ it.each([
     ).toEqual([
       expect.objectContaining({ bootstrapLastAppliedAt: expect.any(String) }),
     ]);
+  });
+});
+
+it.each([
+  false,
+  true,
+])("trusts a scoped bootstrap on recovery only after directory sync (sync failed: %s)", async (failSync) => {
+  await withTempHome(async (home) => {
+    const f = await fixture(home);
+    const ledgerIo = await import("../src/local-service/state/ledger-io");
+    const createIo = vi.spyOn(ledgerIo, "createLedgerIo");
+    if (failSync) {
+      let unavailable = false;
+      createIo.mockReturnValue({
+        ...f.io,
+        rm: async (path, options) => {
+          if (unavailable) {
+            throw new Error("cleanup failed");
+          }
+          await f.io.rm(path, options);
+        },
+        syncPath: async (path) => {
+          if (unavailable) {
+            throw new Error("storage still unavailable");
+          }
+          if (path === f.paths.rootDirPath) {
+            // Fail after rename, once the new bootstrap is visible on disk.
+            const raw = await readFile(f.paths.stateFilePath, "utf8");
+            const state = parseLedgerState(JSON.parse(raw));
+            if (
+              state &&
+              Object.values(state.bootstrapExecutionByLookupKey).some(
+                (row) => row.bootstrapLastAppliedAt
+              )
+            ) {
+              unavailable = true;
+              throw new Error("bootstrap directory sync failed");
+            }
+          }
+          await f.io.syncPath(path);
+        },
+      });
+    }
+
+    await f.wake(1, null, true);
+    createIo.mockRestore();
+    expect(f.results.at(-1)).toMatchObject(
+      failSync
+        ? {
+            status: "failed",
+            errorMessage: expect.stringContaining(
+              "bootstrap directory sync failed"
+            ),
+          }
+        : { status: "success" }
+    );
+    await f.wake(1, null, true, "route_lost");
+    expect(f.results.at(-1)).toMatchObject({ status: "success" });
+    const retry = f.invoke.mock.calls[1]?.[0];
+    expect(retry?.agentControllerConversationId).toBe(NEW_B);
+    expect(retry?.prompt.includes("Space Entry Brief:")).toBe(failSync);
+    const state = await f.read();
+    expect(state.agentContextByLookupKey).toMatchObject(
+      f.seeded.agentContextByLookupKey
+    );
   });
 });
 

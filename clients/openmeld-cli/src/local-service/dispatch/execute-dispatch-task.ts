@@ -2280,7 +2280,9 @@ export async function handleDispatchDeliverFrame(input: {
             state: nextState,
           }) ?? currentExecutionState;
         const nowIso = new Date().toISOString();
-        if (invalidStateStrategy === "throw" && bootstrapPlan?.shouldInject) {
+        const scopedBootstrap =
+          invalidStateStrategy === "throw" && bootstrapPlan?.shouldInject;
+        if (scopedBootstrap) {
           if (
             !runtimeResult.dispatchResult.dispatched ||
             runtimeResult.dispatchResult.adapterResult.status !== "success" ||
@@ -2322,6 +2324,7 @@ export async function handleDispatchDeliverFrame(input: {
         }
         return {
           nextState,
+          confirmScopedBootstrap: scopedBootstrap ? nextExecutionState : null,
           value: nextState,
         };
       },
@@ -2912,6 +2915,8 @@ async function loadDispatchLedgerContext(input: {
   } = await withLedgerStateTransaction({
     invalidStateStrategy: input.invalidStateStrategy,
     io: ledgerIo,
+    reconcileScopedBootstrapKey:
+      input.invalidStateStrategy === "throw" ? contextLookupKey : undefined,
     mutate: (state) => {
       const scopeInput = {
         agentControllerRef: input.parsedTask.agentControllerRef,

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   canonicalizeAgentControllerRef,
   conversationExecutionStateSchema,
@@ -20,6 +21,7 @@ export const LEDGER_STATE_BACKUP_ERROR = "ledger.state.backup_failed";
 export type LedgerInvalidStateStrategy = "throw" | "backup_and_reset";
 
 const UTF8_ENCODING = "utf8";
+const BOOTSTRAP_REVISION_PATTERN = /^[a-f0-9]{64}$/;
 const EMPTY_PROMISE: Promise<void> = Promise.resolve();
 const historyWriteQueueByPath = new Map<string, Promise<void>>();
 const stateWriteQueueByPath = new Map<string, Promise<void>>();
@@ -211,6 +213,7 @@ export type LedgerFileIo = {
 };
 
 type LedgerStateTransactionResult<T> = {
+  confirmScopedBootstrap?: ConversationExecutionState | null;
   nextState: OpenMeldDaemonLedgerState;
   value: T;
 };
@@ -1086,10 +1089,77 @@ const buildScopedStateTempFilePath = (input: {
     .toString(36)
     .slice(2, 10)}`;
 
+const bootstrapDigest = (value: string) =>
+  createHash("sha256").update(value).digest("hex");
+
+const pendingBootstrapPath = (paths: LedgerPaths, key: string) =>
+  `${paths.stateFilePath}.bootstrap-${bootstrapDigest(key)}.pending`;
+
+const bootstrapRevision = (row: ConversationExecutionState) =>
+  bootstrapDigest(JSON.stringify(conversationExecutionStateSchema.parse(row)));
+
+// A failed directory sync can leave the renamed ledger visible. Invalidate
+// only the unconfirmed revision and keep the observed native conversation.
+async function reconcileScopedBootstrap(input: {
+  io: LedgerFileIo;
+  key: string;
+  paths: LedgerPaths;
+  state: OpenMeldDaemonLedgerState;
+}): Promise<OpenMeldDaemonLedgerState> {
+  const row = input.state.bootstrapExecutionByLookupKey[input.key];
+  if (!row?.bootstrapLastAppliedAt) {
+    return input.state;
+  }
+  let pending: string;
+  try {
+    pending = await input.io.readFile(
+      pendingBootstrapPath(input.paths, input.key),
+      UTF8_ENCODING
+    );
+  } catch (error) {
+    if (toErrorCode(error) === "ENOENT") {
+      return input.state;
+    }
+    throw error;
+  }
+  if (!BOOTSTRAP_REVISION_PATTERN.test(pending)) {
+    throw new Error("ledger.bootstrap.invalid_pending_revision");
+  }
+  if (pending !== bootstrapRevision(row)) {
+    return input.state;
+  }
+  return upsertConversationExecutionState({
+    state: input.state,
+    executionState: {
+      ...row,
+      bootstrapLastAppliedAt: undefined,
+      lastAppliedTemplateVersion: undefined,
+      lastAppliedContentFingerprint: undefined,
+    },
+  });
+}
+
+async function replaceLedgerFile(
+  io: LedgerFileIo,
+  temp: string,
+  target: string,
+  content: string
+): Promise<void> {
+  try {
+    await io.writeFile(temp, content, UTF8_ENCODING);
+    await io.syncPath(temp);
+    await io.rename(temp, target);
+  } catch (error) {
+    await io.rm(temp, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
 const persistLedgerStateAtomic = async (input: {
   io: LedgerFileIo;
   nowMs?: number;
   paths: LedgerPaths;
+  confirmScopedBootstrap?: ConversationExecutionState | null;
   state: OpenMeldDaemonLedgerState;
 }): Promise<void> => {
   const persistedAtMs = input.nowMs ?? Date.now();
@@ -1101,20 +1171,29 @@ const persistLedgerStateAtomic = async (input: {
   const scopedTempFilePath = buildScopedStateTempFilePath({
     stateTempFilePath: input.paths.stateTempFilePath,
   });
-  try {
-    await input.io.writeFile(
-      scopedTempFilePath,
-      serializeLedgerState(normalizedState),
-      UTF8_ENCODING
+  const mark = input.confirmScopedBootstrap;
+  const pendingPath =
+    mark && pendingBootstrapPath(input.paths, mark.agentContextLookupKey);
+  if (mark && pendingPath) {
+    // Make the intent durable first. Recovery must not need another write
+    // while the original I/O failure is still in effect.
+    await replaceLedgerFile(
+      input.io,
+      `${scopedTempFilePath}.bootstrap`,
+      pendingPath,
+      bootstrapRevision(mark)
     );
-    await input.io.syncPath(scopedTempFilePath);
-    await input.io.rename(scopedTempFilePath, input.paths.stateFilePath);
     await input.io.syncPath(input.paths.rootDirPath);
-  } catch (error) {
-    await input.io.rm(scopedTempFilePath, {
-      force: true,
-    });
-    throw error;
+  }
+  await replaceLedgerFile(
+    input.io,
+    scopedTempFilePath,
+    input.paths.stateFilePath,
+    serializeLedgerState(normalizedState)
+  );
+  await input.io.syncPath(input.paths.rootDirPath);
+  if (pendingPath) {
+    await input.io.rm(pendingPath, { force: true });
   }
 };
 
@@ -1134,6 +1213,7 @@ export const persistLedgerState = async (input: {
 
 export const withLedgerStateTransaction = async <T>(input: {
   invalidStateStrategy?: LedgerInvalidStateStrategy;
+  reconcileScopedBootstrapKey?: string;
   io: LedgerFileIo;
   mutate: (
     state: OpenMeldDaemonLedgerState
@@ -1149,13 +1229,29 @@ export const withLedgerStateTransaction = async <T>(input: {
         io: input.io,
         paths: input.paths,
       });
-      const { nextState, value } = await input.mutate(state);
+      const key = input.reconcileScopedBootstrapKey;
+      const current = key
+        ? await reconcileScopedBootstrap({
+            io: input.io,
+            key,
+            paths: input.paths,
+            state,
+          })
+        : state;
+      const { nextState, value, confirmScopedBootstrap } =
+        await input.mutate(current);
       if (nextState !== state) {
         await persistLedgerStateAtomic({
+          confirmScopedBootstrap,
           io: input.io,
           paths: input.paths,
           state: nextState,
         });
+        if (key && current !== state) {
+          await input.io.rm(pendingBootstrapPath(input.paths, key), {
+            force: true,
+          });
+        }
       }
       return value;
     },
