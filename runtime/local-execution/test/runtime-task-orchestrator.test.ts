@@ -1,4 +1,4 @@
-import { readFile, rm } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { createCodexAdapter } from "@openmeld/adapter-codex";
 import type {
   AdapterRuntimeEvent,
@@ -7,6 +7,8 @@ import type {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createEmptyLedgerState,
+  LEDGER_STATE_INVALID_JSON_ERROR,
+  LEDGER_STATE_SCHEMA_ERROR,
   loadLedgerState,
   persistLedgerState,
   upsertAgentContext,
@@ -43,6 +45,97 @@ afterEach(async () => {
 });
 
 describe("ledger-recovery+mention-dispatch runtime orchestration", () => {
+  const scopeId = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  const sharedTask = createRuntimeTask({
+    agentId: "agent-codex",
+    attemptId: "attempt-1",
+    bindingKey: "space-1|agent-codex",
+    mentioned: true,
+    prompt: "hello",
+    sequence: 1,
+    sourceEventId: "event-1",
+    spaceId: "space-1",
+    taskId: "task-1",
+    triggerMode: "mention_only",
+  });
+
+  const executionContext: NonNullable<RuntimeTask["executionContext"]> = {
+    access: "workspace",
+    id: scopeId,
+    nativeConversationId: null,
+    runtimeWorkspaceFingerprint: null,
+    scope: {
+      organizationId: "org-1",
+      requesterProfileId: "requester",
+      spaceId: sharedTask.spaceId,
+      targetProfileId: sharedTask.agentId,
+      threadId: null,
+    },
+    version: 1,
+    workspace: "current",
+  };
+
+  it.each([
+    ["Wake", "preparation", { agentContextScopeId: scopeId }],
+    ["Wake", "settlement", { agentContextScopeId: scopeId }],
+    ["Execution Context", "preparation", { executionContext }],
+    ["Execution Context", "settlement", { executionContext }],
+  ] as const)("preserves a corrupt ledger during %s %s", async (_, phase, scope) => {
+    const paths = await createTempLedgerPaths("openmeld-scoped-ledger-");
+    createdDirs.add(paths.rootDirPath);
+    const io = createNodeLedgerFileIo();
+    const invalid = JSON.stringify({
+      ...createEmptyLedgerState(),
+      dedupeFirstSeenByKey: { "other-task": Date.now() },
+      agentContextByLookupKey: { incomplete: {} },
+    });
+    const corrupt = () => writeFile(paths.stateFilePath, invalid);
+    const duringDispatch = phase === "settlement";
+    if (!duringDispatch) {
+      await corrupt();
+    }
+    const invoke = vi.fn(async () => {
+      if (duringDispatch) {
+        await corrupt();
+      }
+      return { output: "done" };
+    });
+
+    await expect(
+      runRuntimeTask({
+        adapter: createCodexAdapter({ invoke }),
+        io,
+        paths,
+        task: { ...sharedTask, ...scope },
+      })
+    ).rejects.toThrow(LEDGER_STATE_SCHEMA_ERROR);
+    expect(invoke).toHaveBeenCalledTimes(duringDispatch ? 1 : 0);
+    expect(await readFile(paths.stateFilePath, "utf8")).toBe(invalid);
+  });
+
+  it("keeps automatic recovery for a task without a private context", async () => {
+    const paths = await createTempLedgerPaths("openmeld-shared-ledger-");
+    createdDirs.add(paths.rootDirPath);
+    const io = createNodeLedgerFileIo();
+    const invoke = vi.fn().mockResolvedValue({ output: "done" });
+    const adapter = createCodexAdapter({ invoke });
+    await writeFile(paths.stateFilePath, "{");
+    await expect(
+      runRuntimeTask({
+        adapter,
+        io,
+        paths,
+        task: { ...sharedTask, agentContextScopeId: scopeId },
+      })
+    ).rejects.toThrow(LEDGER_STATE_INVALID_JSON_ERROR);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(await readFile(paths.stateFilePath, "utf8")).toBe("{");
+
+    await runRuntimeTask({ adapter, io, paths, task: sharedTask });
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect((await loadLedgerState({ io, paths })).inflightByTaskId).toEqual({});
+  });
+
   it("wires ledger + recovery + mention_only dispatch in one runtime path", async () => {
     const paths = await createTempLedgerPaths("openMeldDaemon-g34-runtime-");
     createdDirs.add(paths.rootDirPath);

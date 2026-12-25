@@ -66,6 +66,7 @@ export {
   LEDGER_STATE_SCHEMA_ERROR,
   LEDGER_STATE_VERSION,
   type LedgerFileIo,
+  type LedgerInvalidStateStrategy,
   type LedgerPaths,
   listAgentContexts,
   loadLedgerState,
@@ -126,6 +127,7 @@ export {
   type RuntimeTask,
   type RuntimeTaskInput,
   type RuntimeTaskResult,
+  resolveTaskLedgerStrategy,
   runRuntimeTask,
 } from "./runtime-task-orchestrator.js";
 export { buildRuntimeWorkspaceFingerprint } from "./runtime-workspace-fingerprint.js";

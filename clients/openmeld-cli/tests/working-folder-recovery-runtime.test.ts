@@ -1,4 +1,4 @@
-import { mkdir, realpath } from "node:fs/promises";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   createOpenCodeAdapter,
@@ -9,6 +9,7 @@ import {
   buildRuntimeWorkspaceFingerprint,
   commitResolvedAgentContext,
   loadLedgerState,
+  parseLedgerState,
   withLedgerStateTransaction,
 } from "@openmeld/local-execution";
 import {
@@ -34,7 +35,7 @@ import { runSpaceActionReply } from "../src/space/action-command";
 import { withTempHome } from "./helpers/fs";
 
 // Only external boundaries are replaced: native OpenCode storage/invocation,
-// cloud reads, and the transport peer answering questions/accepting results.
+// cloud reads, the transport peer and injected file system failures.
 const { readNativeSessions } = vi.hoisted(() => ({
   readNativeSessions: vi.fn<typeof readOpenCodeSessionRows>(),
 }));
@@ -350,13 +351,26 @@ async function fixture(home: string, seedTarget = true) {
     choose: (value: string) => {
       choice = value;
     },
-    wake: (sequence: number, conversationId: string | null = OLD_A) =>
-      handleDispatchDeliverFrame({
+    wake: (
+      sequence: number,
+      conversationId: string | null = OLD_A,
+      separateRequesterConversation?: true,
+      deliveryRecoveryReason?: "route_lost"
+    ) => {
+      const deliverRequest = delivery(sequence, conversationId);
+      if (separateRequesterConversation) {
+        deliverRequest.payload.separateRequesterConversation = true;
+      }
+      if (deliveryRecoveryReason) {
+        deliverRequest.deliveryRecoveryReason = deliveryRecoveryReason;
+        deliverRequest.payload.deliveryRecoveryReason = deliveryRecoveryReason;
+      }
+      return handleDispatchDeliverFrame({
         computerFileAccessStorePath: join(rootDirPath, "computer-policy.json"),
         contextStore: new Map(),
         currentSocketRef: { connectionGeneration: 1, socket },
         daemonSessionId: "daemon-session-1",
-        deliverRequest: delivery(sequence, conversationId),
+        deliverRequest,
         inflightDispatchMetaByTaskId: new Map(),
         inflightTaskControlRegistry: createInflightTaskControlRegistry(),
         pendingAgentInteractionRegistry: pending,
@@ -368,9 +382,140 @@ async function fixture(home: string, seedTarget = true) {
         presenter,
         routeByProfileId: new Map([[PROFILE, route]]),
         socket,
-      }),
+      });
+    },
   };
 }
+
+it.each([
+  { when: "before", backup: true },
+  { when: "during", backup: true },
+  { when: "during", backup: false },
+])("preserves the owner's ledger on corruption $when a colleague's dispatch (backup: $backup)", async ({
+  when,
+  backup,
+}) => {
+  await withTempHome(async (home) => {
+    const f = await fixture(home);
+    const invalid = JSON.stringify({ ...f.seeded, v: 999 });
+    const corrupt = () => writeFile(f.paths.stateFilePath, invalid);
+    if (when === "before") {
+      await corrupt();
+    } else {
+      f.invoke.mockImplementationOnce(async () => {
+        if (!backup) {
+          await mkdir(f.paths.backupStateFilePath);
+        }
+        await corrupt();
+        return { output: "done" };
+      });
+    }
+
+    await f.wake(1, null, true);
+    expect(await readFile(f.paths.stateFilePath, "utf8")).toBe(invalid);
+    expect(f.invoke).toHaveBeenCalledTimes(when === "before" ? 0 : 1);
+    expect(f.results.at(-1)).toMatchObject({
+      status: "failed",
+      errorMessage: expect.stringContaining(
+        backup ? "ledger.state.schema_invalid" : "ledger.state.backup_failed"
+      ),
+    });
+  });
+});
+
+it.each([
+  "provider",
+  "ledger write",
+])("reinjects bootstrap on recovery after a scoped %s failure", async (failure) => {
+  await withTempHome(async (home) => {
+    const f = await fixture(home);
+    const tempPath = f.paths.stateTempFilePath;
+    if (failure === "provider") {
+      f.invoke.mockRejectedValueOnce(new Error("native launch failed"));
+    } else {
+      f.invoke.mockImplementationOnce(() => {
+        // Block settlement and any rollback write without damaging the ledger.
+        f.paths.stateTempFilePath = join(f.paths.stateFilePath, "blocked");
+        return Promise.resolve({ output: "done" });
+      });
+    }
+    await f.wake(1, null, true);
+    f.paths.stateTempFilePath = tempPath;
+    expect(f.results.at(-1)).toMatchObject({ status: "failed" });
+    const failed = await f.read();
+    expect(failed.agentContextByLookupKey).toEqual(
+      f.seeded.agentContextByLookupKey
+    );
+    for (const row of Object.values(failed.bootstrapExecutionByLookupKey)) {
+      expect(row.bootstrapLastAppliedAt).toBeUndefined();
+    }
+
+    await f.wake(1, null, true, "route_lost");
+    expect(f.invoke).toHaveBeenCalledTimes(2);
+    expect(f.invoke.mock.calls[1]?.[0].prompt).toContain("Space Entry Brief:");
+    expect(f.results.at(-1)).toMatchObject({ status: "success" });
+    expect(
+      Object.values((await f.read()).bootstrapExecutionByLookupKey)
+    ).toEqual([
+      expect.objectContaining({ bootstrapLastAppliedAt: expect.any(String) }),
+    ]);
+  });
+});
+
+it.each([
+  false,
+  true,
+])("recovers the same scoped session after settlement (transient sync error: %s)", async (failSync) => {
+  await withTempHome(async (home) => {
+    const f = await fixture(home);
+    const ledgerIo = await import("../src/local-service/state/ledger-io");
+    const createIo = vi.spyOn(ledgerIo, "createLedgerIo");
+    if (failSync) {
+      createIo.mockReturnValue({
+        ...f.io,
+        syncPath: async (path) => {
+          if (path === f.paths.rootDirPath) {
+            // Fail after the provider's turn, once the new mark is visible.
+            const raw = await readFile(f.paths.stateFilePath, "utf8");
+            const state = parseLedgerState(JSON.parse(raw));
+            if (
+              state &&
+              Object.values(state.bootstrapExecutionByLookupKey).some(
+                (row) =>
+                  row.bootstrapLastAppliedAt && row.activeContextId === NEW_B
+              )
+            ) {
+              throw new Error("bootstrap directory sync failed");
+            }
+          }
+          await f.io.syncPath(path);
+        },
+      });
+    }
+
+    await f.wake(1, null, true);
+    createIo.mockRestore();
+    expect(f.results.at(-1)).toMatchObject(
+      failSync
+        ? {
+            status: "failed",
+            errorMessage: expect.stringContaining(
+              "bootstrap directory sync failed"
+            ),
+          }
+        : { status: "success" }
+    );
+    await f.wake(1, null, true, "route_lost");
+    expect(f.results.at(-1)).toMatchObject({ status: "success" });
+    const retry = f.invoke.mock.calls[1]?.[0];
+    expect(retry?.agentControllerConversationId).toBe(NEW_B);
+    expect(retry?.prompt.includes("Space Entry Brief:")).toBe(failSync);
+    const state = await f.read();
+    expect(state.agentContextByLookupKey).toMatchObject(
+      f.seeded.agentContextByLookupKey
+    );
+  });
+});
 
 it.each([
   false,
