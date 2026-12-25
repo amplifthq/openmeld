@@ -30,10 +30,6 @@ import {
   readExecutionContextWorkspace,
 } from "./execution-context-workspace";
 
-export function executionContextLedgerPolicy(context?: ExecutionContextTask) {
-  return context ? ("throw" as const) : ("backup_and_reset" as const);
-}
-
 /**
  * The shared roots of the Profile's effective working folder from the current
  * route, or null when that folder is not known yet.

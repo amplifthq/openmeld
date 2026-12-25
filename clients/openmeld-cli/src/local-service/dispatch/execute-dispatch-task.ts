@@ -16,15 +16,22 @@ import {
   renderTaskKnowledgeIndex,
   TASK_KNOWLEDGE_GUIDANCE,
 } from "@openmeld/agent-runtime";
-import type { RuntimeTaskResult } from "@openmeld/local-execution";
+import type {
+  LedgerInvalidStateStrategy,
+  RuntimeTaskResult,
+} from "@openmeld/local-execution";
 import {
   assertLegacyAgentContextAssociation,
   buildAgentContextLookupKey,
   buildRuntimeWorkspaceFingerprint,
   commitResolvedAgentContext,
   DEFAULT_TASK_LIFECYCLE_HEARTBEAT_INTERVAL_MS,
+  LEDGER_STATE_BACKUP_ERROR,
+  LEDGER_STATE_INVALID_JSON_ERROR,
+  LEDGER_STATE_SCHEMA_ERROR,
   loadLedgerState,
   resolveConversationExecutionStateByLookupKey,
+  resolveTaskLedgerStrategy,
   runRuntimeTask,
   seedLegacyAgentContext,
   withLedgerStateTransaction,
@@ -230,7 +237,6 @@ import {
 import {
   captureExecutionContextCompletion,
   executionContextFileAccessBoundary,
-  executionContextLedgerPolicy,
   executionContextResourceClaim,
   executionContextWorkingDirectory,
   prepareExecutionContextConversation,
@@ -1357,9 +1363,10 @@ export async function handleDispatchDeliverFrame(input: {
   let completedNativeResult: RuntimeTaskResult | null = null;
   const aiUsage = createDispatchAiUsageCollector();
   let executionContextCompletion: ExecutionContextCompletion | undefined;
-  const invalidStateStrategy = executionContextLedgerPolicy(
-    parsedTask.executionContext
-  );
+  const invalidStateStrategy = resolveTaskLedgerStrategy({
+    executionContext: parsedTask.executionContext,
+    agentContextScopeId: resolveColleagueLedgerScopeId(parsedTask),
+  });
 
   try {
     await currentSocketRef.confirmExecutionAdmission?.(input.deliverRequest);
@@ -1575,6 +1582,7 @@ export async function handleDispatchDeliverFrame(input: {
     });
     const dispatchLedgerContext = await loadDispatchLedgerContext({
       contextStore: input.contextStore,
+      invalidStateStrategy,
       ledgerPaths: input.ledgerPaths,
       parsedTask,
       originalWorkingDirectory,
@@ -1736,6 +1744,7 @@ export async function handleDispatchDeliverFrame(input: {
     });
     await prepareBootstrapExecutionStateIfNeeded({
       bootstrapPlan,
+      invalidStateStrategy,
       bootstrapTemplateFacts: bootstrapContext.bootstrapTemplateFacts,
       contextIdForDispatch,
       contextLookupKey,
@@ -2502,8 +2511,23 @@ export async function handleDispatchDeliverFrame(input: {
       bootstrapPlan,
       contextLookupKey,
       currentExecutionState,
+      error,
+      invalidStateStrategy,
       ledgerIo,
       ledgerPaths: input.ledgerPaths,
+    }).catch((rollbackError) => {
+      if (invalidStateStrategy !== "throw") {
+        throw rollbackError;
+      }
+      emitRunLine({
+        presenter: input.presenter,
+        code: "daemon.run.bootstrap_rollback_failed",
+        text: `Could not roll back bootstrap state for task ${parsedTask.taskId}`,
+        payload: {
+          taskId: parsedTask.taskId,
+          errorMessage: toErrorMessage(rollbackError),
+        },
+      });
     });
     const runtimeFailedAtMs = Date.now();
     const typedError = toTaskExecutionErrorInternal(error);
@@ -2712,6 +2736,7 @@ function emitDispatchImageAttachmentPreparation(input: {
 
 async function prepareBootstrapExecutionStateIfNeeded(input: {
   bootstrapPlan: BootstrapPlan;
+  invalidStateStrategy: LedgerInvalidStateStrategy;
   bootstrapTemplateFacts: BootstrapTemplateFacts;
   contextIdForDispatch: string | null;
   contextLookupKey: string;
@@ -2727,7 +2752,7 @@ async function prepareBootstrapExecutionStateIfNeeded(input: {
   }
 
   await withLedgerStateTransaction({
-    invalidStateStrategy: "backup_and_reset",
+    invalidStateStrategy: input.invalidStateStrategy,
     io: input.ledgerIo,
     mutate: (state) => {
       const latestExecutionState =
@@ -2794,15 +2819,28 @@ async function rollbackBootstrapExecutionStateAfterFailureIfNeeded(input: {
   bootstrapPlan: BootstrapPlan | null;
   contextLookupKey: string;
   currentExecutionState: ConversationExecutionState | null;
+  error: unknown;
+  invalidStateStrategy: LedgerInvalidStateStrategy;
   ledgerIo: ReturnType<typeof createLedgerIo> | null;
   ledgerPaths: LedgerPaths;
 }): Promise<void> {
   if (!(input.bootstrapPlan?.shouldInject && input.ledgerIo)) {
     return;
   }
+  // Reopening a rejected ledger for rollback would throw again before
+  // the original failure can be reported to the coordinator.
+  if (
+    input.invalidStateStrategy === "throw" &&
+    input.error instanceof Error &&
+    (input.error.message === LEDGER_STATE_BACKUP_ERROR ||
+      input.error.message === LEDGER_STATE_INVALID_JSON_ERROR ||
+      input.error.message === LEDGER_STATE_SCHEMA_ERROR)
+  ) {
+    return;
+  }
 
   await withLedgerStateTransaction({
-    invalidStateStrategy: "backup_and_reset",
+    invalidStateStrategy: input.invalidStateStrategy,
     io: input.ledgerIo,
     mutate: (state) => {
       const nextState = rollbackBootstrapExecutionStateAfterDispatchFailure({
@@ -2850,6 +2888,7 @@ async function verifyDispatchLegacyContextAssociation(input: {
 
 async function loadDispatchLedgerContext(input: {
   contextStore: Map<string, string>;
+  invalidStateStrategy: LedgerInvalidStateStrategy;
   ledgerPaths: LedgerPaths;
   parsedTask: ParsedDispatchTask;
   runtimeWorkspaceFingerprint: string;
@@ -2879,9 +2918,7 @@ async function loadDispatchLedgerContext(input: {
     existingContextId,
     latestScopedExecutionState,
   } = await withLedgerStateTransaction({
-    invalidStateStrategy: executionContextLedgerPolicy(
-      input.parsedTask.executionContext
-    ),
+    invalidStateStrategy: input.invalidStateStrategy,
     io: ledgerIo,
     mutate: (state) => {
       const scopeInput = {

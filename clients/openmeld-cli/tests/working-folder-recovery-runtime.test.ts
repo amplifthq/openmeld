@@ -1,4 +1,4 @@
-import { mkdir, realpath } from "node:fs/promises";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   createOpenCodeAdapter,
@@ -350,13 +350,21 @@ async function fixture(home: string, seedTarget = true) {
     choose: (value: string) => {
       choice = value;
     },
-    wake: (sequence: number, conversationId: string | null = OLD_A) =>
-      handleDispatchDeliverFrame({
+    wake: (
+      sequence: number,
+      conversationId: string | null = OLD_A,
+      separateRequesterConversation?: true
+    ) => {
+      const deliverRequest = delivery(sequence, conversationId);
+      if (separateRequesterConversation) {
+        deliverRequest.payload.separateRequesterConversation = true;
+      }
+      return handleDispatchDeliverFrame({
         computerFileAccessStorePath: join(rootDirPath, "computer-policy.json"),
         contextStore: new Map(),
         currentSocketRef: { connectionGeneration: 1, socket },
         daemonSessionId: "daemon-session-1",
-        deliverRequest: delivery(sequence, conversationId),
+        deliverRequest,
         inflightDispatchMetaByTaskId: new Map(),
         inflightTaskControlRegistry: createInflightTaskControlRegistry(),
         pendingAgentInteractionRegistry: pending,
@@ -368,9 +376,46 @@ async function fixture(home: string, seedTarget = true) {
         presenter,
         routeByProfileId: new Map([[PROFILE, route]]),
         socket,
-      }),
+      });
+    },
   };
 }
+
+it.each([
+  { when: "before", backup: true },
+  { when: "during", backup: true },
+  { when: "during", backup: false },
+])("preserves the owner's ledger on corruption $when a colleague's dispatch (backup: $backup)", async ({
+  when,
+  backup,
+}) => {
+  await withTempHome(async (home) => {
+    const f = await fixture(home);
+    const invalid = JSON.stringify({ ...f.seeded, v: 999 });
+    const corrupt = () => writeFile(f.paths.stateFilePath, invalid);
+    if (when === "before") {
+      await corrupt();
+    } else {
+      f.invoke.mockImplementationOnce(async () => {
+        if (!backup) {
+          await mkdir(f.paths.backupStateFilePath);
+        }
+        await corrupt();
+        return { output: "done" };
+      });
+    }
+
+    await f.wake(1, null, true);
+    expect(await readFile(f.paths.stateFilePath, "utf8")).toBe(invalid);
+    expect(f.invoke).toHaveBeenCalledTimes(when === "before" ? 0 : 1);
+    expect(f.results.at(-1)).toMatchObject({
+      status: "failed",
+      errorMessage: expect.stringContaining(
+        backup ? "ledger.state.schema_invalid" : "ledger.state.backup_failed"
+      ),
+    });
+  });
+});
 
 it.each([
   false,

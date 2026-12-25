@@ -41,6 +41,7 @@ import {
   appendLedgerHistoryEntry,
   bumpAgentContextLifecycleCounters,
   type LedgerFileIo,
+  type LedgerInvalidStateStrategy,
   type LedgerPaths,
   type OpenMeldDaemonAgentContextLifecycleCounters,
   type OpenMeldDaemonAgentContextRotationRecord,
@@ -691,8 +692,16 @@ const resolveRuntimeLifecycleMetadata = (
   };
 };
 
+export const resolveTaskLedgerStrategy = (
+  task: Pick<RuntimeTask, "executionContext" | "agentContextScopeId">
+): LedgerInvalidStateStrategy =>
+  task.executionContext || task.agentContextScopeId
+    ? "throw"
+    : "backup_and_reset";
+
 const prepareRuntimeTaskExecution = async (input: {
   idempotencyKey: string;
+  invalidStateStrategy: LedgerInvalidStateStrategy;
   io: LedgerFileIo;
   nowMs: number;
   paths: LedgerPaths;
@@ -701,9 +710,7 @@ const prepareRuntimeTaskExecution = async (input: {
   task: RuntimeTask;
 }): Promise<RuntimeTaskExecutionPreparation> =>
   withLedgerStateTransaction({
-    invalidStateStrategy: input.task.executionContext
-      ? "throw"
-      : "backup_and_reset",
+    invalidStateStrategy: input.invalidStateStrategy,
     io: input.io,
     mutate: (state) => {
       const repairExecution = isRepairExecutionMode(input.task.executionMode);
@@ -924,6 +931,7 @@ const emitRuntimeTaskOutcomeHealthFindings = (input: {
 
 const settleRuntimeTaskState = async (input: {
   committedAgentContextResolution: AgentContextResolutionResult | null;
+  invalidStateStrategy: LedgerInvalidStateStrategy;
   io: LedgerFileIo;
   paths: LedgerPaths;
   persistExecutionState?: boolean;
@@ -934,14 +942,7 @@ const settleRuntimeTaskState = async (input: {
   state: OpenMeldDaemonLedgerState;
 }> =>
   withLedgerStateTransaction({
-    invalidStateStrategy:
-      input.committedAgentContextResolution?.agentContextLookupKey.startsWith(
-        "execution-context|"
-      ) ||
-      input.postDispatchAgentContext?.task.executionContext ||
-      input.postDispatchAgentContext?.task.agentContextScopeId
-        ? "throw"
-        : "backup_and_reset",
+    invalidStateStrategy: input.invalidStateStrategy,
     io: input.io,
     mutate: (state) => {
       let committedAgentContextResolution =
@@ -990,6 +991,8 @@ const settleRuntimeTaskState = async (input: {
 export const runRuntimeTask = async (
   input: RuntimeTaskInput
 ): Promise<RuntimeTaskResult> => {
+  // Dispatch can finish without a context delta. The task still owns its scope.
+  const invalidStateStrategy = resolveTaskLedgerStrategy(input.task);
   const nowMs = input.nowMs ?? Date.now();
   const idempotencyKey = buildIdempotencyKey({
     sourceEventId: input.task.sourceEventId,
@@ -1007,6 +1010,7 @@ export const runRuntimeTask = async (
     runtimeState,
   } = await prepareRuntimeTaskExecution({
     idempotencyKey,
+    invalidStateStrategy,
     io: input.io,
     nowMs,
     paths: input.paths,
@@ -1109,6 +1113,7 @@ export const runRuntimeTask = async (
   const { resultPayload } = runtimeTaskOutcome;
   const settledRuntimeTaskState = await settleRuntimeTaskState({
     committedAgentContextResolution,
+    invalidStateStrategy,
     io: input.io,
     paths: input.paths,
     persistExecutionState: !isRepairExecutionMode(input.task.executionMode),
