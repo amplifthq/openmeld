@@ -26,9 +26,6 @@ import {
   buildRuntimeWorkspaceFingerprint,
   commitResolvedAgentContext,
   DEFAULT_TASK_LIFECYCLE_HEARTBEAT_INTERVAL_MS,
-  LEDGER_STATE_BACKUP_ERROR,
-  LEDGER_STATE_INVALID_JSON_ERROR,
-  LEDGER_STATE_SCHEMA_ERROR,
   loadLedgerState,
   resolveConversationExecutionStateByLookupKey,
   resolveTaskLedgerStrategy,
@@ -1742,15 +1739,18 @@ export async function handleDispatchDeliverFrame(input: {
       prompt: runtimePromptPlan.fallbackPrompt,
       protectedInformation: parsedTask.organizationProtectedInformation,
     });
-    await prepareBootstrapExecutionStateIfNeeded({
-      bootstrapPlan,
-      invalidStateStrategy,
+    const bootstrapMark = {
+      agentContextLookupKey: contextLookupKey,
       bootstrapTemplateFacts: bootstrapContext.bootstrapTemplateFacts,
-      contextIdForDispatch,
-      contextLookupKey,
-      currentExecutionState,
+      existingContextId: contextIdForDispatch,
       effectiveRuntimeWorkingDirectory:
         activeRuntimeContext.providerRuntimeWorkingDirectory,
+    };
+    await prepareBootstrapExecutionStateIfNeeded({
+      bootstrapPlan,
+      bootstrapMark,
+      invalidStateStrategy,
+      currentExecutionState,
       ledgerIo,
       ledgerPaths: input.ledgerPaths,
       parsedTask,
@@ -2274,13 +2274,29 @@ export async function handleDispatchDeliverFrame(input: {
             nowMs: Date.now(),
           });
         }
+        let executionState =
+          resolveConversationExecutionStateByLookupKey({
+            agentContextLookupKey: contextLookupKey,
+            state: nextState,
+          }) ?? currentExecutionState;
+        const nowIso = new Date().toISOString();
+        if (invalidStateStrategy === "throw" && bootstrapPlan?.shouldInject) {
+          if (
+            !runtimeResult.dispatchResult.dispatched ||
+            runtimeResult.dispatchResult.adapterResult.status !== "success" ||
+            runtimeResult.resultPayload.status === "failed"
+          ) {
+            return { nextState, value: nextState };
+          }
+          executionState = markBootstrapInjectedContext({
+            ...bootstrapMark,
+            executionState,
+            nowIso,
+          });
+        }
         const nextExecutionState =
           reconcileBootstrapInjectedContextAfterDispatch({
-            executionState:
-              resolveConversationExecutionStateByLookupKey({
-                agentContextLookupKey: contextLookupKey,
-                state: nextState,
-              }) ?? currentExecutionState,
+            executionState,
             bootstrapTemplateFacts: bootstrapContext.bootstrapTemplateFacts,
             continuityObservation,
             contextHealed,
@@ -2288,7 +2304,7 @@ export async function handleDispatchDeliverFrame(input: {
               contextDelta?.agentControllerConversationId ?? null,
             effectiveRuntimeWorkingDirectory:
               activeRuntimeContext.providerRuntimeWorkingDirectory,
-            nowIso: new Date().toISOString(),
+            nowIso,
             resolvedAgentControllerConversation:
               contextDelta?.agentControllerConversation ??
               runtimeResult.contextResolution?.agentControllerConversation ??
@@ -2511,23 +2527,9 @@ export async function handleDispatchDeliverFrame(input: {
       bootstrapPlan,
       contextLookupKey,
       currentExecutionState,
-      error,
       invalidStateStrategy,
       ledgerIo,
       ledgerPaths: input.ledgerPaths,
-    }).catch((rollbackError) => {
-      if (invalidStateStrategy !== "throw") {
-        throw rollbackError;
-      }
-      emitRunLine({
-        presenter: input.presenter,
-        code: "daemon.run.bootstrap_rollback_failed",
-        text: `Could not roll back bootstrap state for task ${parsedTask.taskId}`,
-        payload: {
-          taskId: parsedTask.taskId,
-          errorMessage: toErrorMessage(rollbackError),
-        },
-      });
     });
     const runtimeFailedAtMs = Date.now();
     const typedError = toTaskExecutionErrorInternal(error);
@@ -2737,11 +2739,11 @@ function emitDispatchImageAttachmentPreparation(input: {
 async function prepareBootstrapExecutionStateIfNeeded(input: {
   bootstrapPlan: BootstrapPlan;
   invalidStateStrategy: LedgerInvalidStateStrategy;
-  bootstrapTemplateFacts: BootstrapTemplateFacts;
-  contextIdForDispatch: string | null;
-  contextLookupKey: string;
+  bootstrapMark: Omit<
+    Parameters<typeof markBootstrapInjectedContext>[0],
+    "executionState" | "nowIso"
+  >;
   currentExecutionState: ConversationExecutionState | null;
-  effectiveRuntimeWorkingDirectory: string;
   ledgerIo: ReturnType<typeof createLedgerIo>;
   ledgerPaths: LedgerPaths;
   parsedTask: ParsedDispatchTask;
@@ -2751,36 +2753,34 @@ async function prepareBootstrapExecutionStateIfNeeded(input: {
     return;
   }
 
-  await withLedgerStateTransaction({
-    invalidStateStrategy: input.invalidStateStrategy,
-    io: input.ledgerIo,
-    mutate: (state) => {
-      const latestExecutionState =
-        resolveConversationExecutionStateByLookupKey({
-          agentContextLookupKey: input.contextLookupKey,
+  // Scoped dispatches commit the mark at settlement. If the ledger becomes
+  // unwritable, a failed attempt must not depend on a second write to undo it.
+  if (input.invalidStateStrategy === "backup_and_reset") {
+    const { agentContextLookupKey } = input.bootstrapMark;
+    await withLedgerStateTransaction({
+      invalidStateStrategy: input.invalidStateStrategy,
+      io: input.ledgerIo,
+      mutate: (state) => {
+        const executionState =
+          resolveConversationExecutionStateByLookupKey({
+            agentContextLookupKey,
+            state,
+          }) ?? input.currentExecutionState;
+        const nextState = upsertConversationExecutionStateForLookupKey({
           state,
-        }) ?? input.currentExecutionState;
-      const nextState = upsertConversationExecutionStateForLookupKey({
-        state,
-        executionState: markBootstrapInjectedContext({
-          executionState: latestExecutionState,
-          agentContextLookupKey: input.contextLookupKey,
-          bootstrapTemplateFacts: input.bootstrapTemplateFacts,
-          existingContextId: input.contextIdForDispatch,
-          effectiveRuntimeWorkingDirectory:
-            input.effectiveRuntimeWorkingDirectory,
-          nowIso: new Date().toISOString(),
-        }),
-        replacedLookupKey: latestExecutionState?.agentContextLookupKey ?? null,
-        targetLookupKey: input.contextLookupKey,
-      });
-      return {
-        nextState,
-        value: nextState,
-      };
-    },
-    paths: input.ledgerPaths,
-  });
+          executionState: markBootstrapInjectedContext({
+            ...input.bootstrapMark,
+            executionState,
+            nowIso: new Date().toISOString(),
+          }),
+          replacedLookupKey: executionState?.agentContextLookupKey ?? null,
+          targetLookupKey: agentContextLookupKey,
+        });
+        return { nextState, value: nextState };
+      },
+      paths: input.ledgerPaths,
+    });
+  }
   emitRunLine({
     presenter: input.presenter,
     code: "daemon.run.bootstrap_injected",
@@ -2819,22 +2819,14 @@ async function rollbackBootstrapExecutionStateAfterFailureIfNeeded(input: {
   bootstrapPlan: BootstrapPlan | null;
   contextLookupKey: string;
   currentExecutionState: ConversationExecutionState | null;
-  error: unknown;
   invalidStateStrategy: LedgerInvalidStateStrategy;
   ledgerIo: ReturnType<typeof createLedgerIo> | null;
   ledgerPaths: LedgerPaths;
 }): Promise<void> {
-  if (!(input.bootstrapPlan?.shouldInject && input.ledgerIo)) {
-    return;
-  }
-  // Reopening a rejected ledger for rollback would throw again before
-  // the original failure can be reported to the coordinator.
   if (
-    input.invalidStateStrategy === "throw" &&
-    input.error instanceof Error &&
-    (input.error.message === LEDGER_STATE_BACKUP_ERROR ||
-      input.error.message === LEDGER_STATE_INVALID_JSON_ERROR ||
-      input.error.message === LEDGER_STATE_SCHEMA_ERROR)
+    input.invalidStateStrategy === "throw" ||
+    !input.bootstrapPlan?.shouldInject ||
+    !input.ledgerIo
   ) {
     return;
   }

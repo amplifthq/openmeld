@@ -353,11 +353,16 @@ async function fixture(home: string, seedTarget = true) {
     wake: (
       sequence: number,
       conversationId: string | null = OLD_A,
-      separateRequesterConversation?: true
+      separateRequesterConversation?: true,
+      deliveryRecoveryReason?: "route_lost"
     ) => {
       const deliverRequest = delivery(sequence, conversationId);
       if (separateRequesterConversation) {
         deliverRequest.payload.separateRequesterConversation = true;
+      }
+      if (deliveryRecoveryReason) {
+        deliverRequest.deliveryRecoveryReason = deliveryRecoveryReason;
+        deliverRequest.payload.deliveryRecoveryReason = deliveryRecoveryReason;
       }
       return handleDispatchDeliverFrame({
         computerFileAccessStorePath: join(rootDirPath, "computer-policy.json"),
@@ -414,6 +419,45 @@ it.each([
         backup ? "ledger.state.schema_invalid" : "ledger.state.backup_failed"
       ),
     });
+  });
+});
+
+it.each([
+  "provider",
+  "ledger write",
+])("reinjects bootstrap on recovery after a scoped %s failure", async (failure) => {
+  await withTempHome(async (home) => {
+    const f = await fixture(home);
+    const tempPath = f.paths.stateTempFilePath;
+    if (failure === "provider") {
+      f.invoke.mockRejectedValueOnce(new Error("native launch failed"));
+    } else {
+      f.invoke.mockImplementationOnce(() => {
+        // Block settlement and any rollback write without damaging the ledger.
+        f.paths.stateTempFilePath = join(f.paths.stateFilePath, "blocked");
+        return Promise.resolve({ output: "done" });
+      });
+    }
+    await f.wake(1, null, true);
+    f.paths.stateTempFilePath = tempPath;
+    expect(f.results.at(-1)).toMatchObject({ status: "failed" });
+    const failed = await f.read();
+    expect(failed.agentContextByLookupKey).toEqual(
+      f.seeded.agentContextByLookupKey
+    );
+    expect(failed.bootstrapExecutionByLookupKey).toEqual(
+      f.seeded.bootstrapExecutionByLookupKey
+    );
+
+    await f.wake(1, null, true, "route_lost");
+    expect(f.invoke).toHaveBeenCalledTimes(2);
+    expect(f.invoke.mock.calls[1]?.[0].prompt).toContain("Space Entry Brief:");
+    expect(f.results.at(-1)).toMatchObject({ status: "success" });
+    expect(
+      Object.values((await f.read()).bootstrapExecutionByLookupKey)
+    ).toEqual([
+      expect.objectContaining({ bootstrapLastAppliedAt: expect.any(String) }),
+    ]);
   });
 });
 
