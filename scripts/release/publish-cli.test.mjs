@@ -4,6 +4,7 @@ import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -17,8 +18,11 @@ import {
 } from "./local-components.mjs";
 import {
   createPlatform as createReleasePlatform,
+  LOCAL_COMPONENTS_RELEASE_OBJECT_KEY,
   planCliPublication,
   publishCli,
+  releaseHistoryObjectKey,
+  seedManifest,
 } from "./publish-cli.mjs";
 import { verifyReleaseReady } from "./verify-release-ready.mjs";
 
@@ -37,6 +41,7 @@ const RELEASE_MISMATCH = /release manifest disagrees/iu;
 const NPM_MISMATCH = /published npm.*binary channel/iu;
 const NPM_NOT_VISIBLE = /npm.*not.*visible/iu;
 const CHANNEL_MISSING = /without its matching binary channel/iu;
+const HISTORY_READ_AUTH_FAILED = /Authentication failed/u;
 
 test("only treats the exact Wrangler missing-key error as an absent object", () => {
   // Wrangler 4.147.0 emits this UserError for an object GET that returns null.
@@ -612,6 +617,217 @@ test("does not publish npm, a tag, or a release manifest before the binary succe
     assert.deepEqual(calls, ["build", "binary"]);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+function manifestForVersion(version, updatedAt = "2026-10-18T00:00:00.000Z") {
+  return {
+    ...publishedManifest(),
+    updatedAt,
+    components: {
+      ...publishedManifest().components,
+      cli: {
+        ...publishedManifest().components.cli,
+        packageVersion: version,
+      },
+    },
+  };
+}
+
+function objectKeyFromWranglerArgs(args, wranglerIndex) {
+  return args[wranglerIndex + 4].split("/").slice(1).join("/");
+}
+
+function createR2MemoryPlatform(initialObjects = new Map()) {
+  const objects = new Map(initialObjects);
+  const puts = [];
+  const handleGet = (args, wranglerIndex) => {
+    const key = objectKeyFromWranglerArgs(args, wranglerIndex);
+    const file = args[args.indexOf("--file") + 1];
+    if (!objects.has(key)) {
+      return {
+        status: 1,
+        stdout: "",
+        stderr: "[ERROR] The specified key does not exist.",
+      };
+    }
+    writeFileSync(file, objects.get(key));
+    return { status: 0, stdout: "", stderr: "" };
+  };
+  const handlePut = (args, wranglerIndex) => {
+    const key = objectKeyFromWranglerArgs(args, wranglerIndex);
+    const file = args[args.indexOf("--file") + 1];
+    const force = args.includes("--force");
+    puts.push({ key, force });
+    if (objects.has(key) && !force) {
+      return { status: 1, stdout: "", stderr: "Object already exists" };
+    }
+    objects.set(key, readFileSync(file, "utf8"));
+    return { status: 0, stdout: "", stderr: "" };
+  };
+  const spawn = (command, args) => {
+    if (command !== "pnpm") {
+      return { status: 0, stdout: "", stderr: "" };
+    }
+    const wranglerIndex = args.indexOf("wrangler");
+    if (wranglerIndex === -1) {
+      return { status: 0, stdout: "", stderr: "" };
+    }
+    if (
+      args[wranglerIndex + 1] === "r2" &&
+      args[wranglerIndex + 2] === "object"
+    ) {
+      return args[wranglerIndex + 3] === "get"
+        ? handleGet(args, wranglerIndex)
+        : handlePut(args, wranglerIndex);
+    }
+    return { status: 0, stdout: "", stderr: "" };
+  };
+  return {
+    objects,
+    puts,
+    platform: createReleasePlatform({
+      cwd: process.cwd(),
+      env: {},
+      bucket: "test-bucket",
+      spawn,
+    }),
+  };
+}
+
+test("writeRelease keeps per-version history immutable after first publication", () => {
+  const version = "0.3.265";
+  const historyKey = releaseHistoryObjectKey(version);
+  const first = manifestForVersion(version, "2026-10-18T00:00:00.000Z");
+  const { platform, puts, objects } = createR2MemoryPlatform();
+  platform.writeRelease(first);
+  assert.deepEqual(
+    puts.map(({ key }) => key),
+    [historyKey, LOCAL_COMPONENTS_RELEASE_OBJECT_KEY]
+  );
+  assert.equal(objects.get(historyKey), `${JSON.stringify(first, null, 2)}\n`);
+  const archived = objects.get(historyKey);
+  const rerun = manifestForVersion(version, "2026-10-18T01:00:00.000Z");
+  platform.writeRelease(rerun);
+  assert.equal(objects.get(historyKey), archived);
+  assert.equal(
+    objects.get(LOCAL_COMPONENTS_RELEASE_OBJECT_KEY),
+    `${JSON.stringify(rerun, null, 2)}\n`
+  );
+  assert.deepEqual(
+    puts.map(({ key }) => key),
+    [
+      historyKey,
+      LOCAL_COMPONENTS_RELEASE_OBJECT_KEY,
+      LOCAL_COMPONENTS_RELEASE_OBJECT_KEY,
+    ]
+  );
+});
+
+test("writeRelease skips a byte-identical history rewrite on rerun", () => {
+  const version = "0.3.265";
+  const historyKey = releaseHistoryObjectKey(version);
+  const manifest = manifestForVersion(version);
+  const { platform, puts } = createR2MemoryPlatform();
+  platform.writeRelease(manifest);
+  platform.writeRelease(manifest);
+  assert.deepEqual(
+    puts.map(({ key }) => key),
+    [
+      historyKey,
+      LOCAL_COMPONENTS_RELEASE_OBJECT_KEY,
+      LOCAL_COMPONENTS_RELEASE_OBJECT_KEY,
+    ]
+  );
+  assert.equal(puts[0].force, false);
+});
+
+test("writeRelease refuses a conflicting per-version history object", () => {
+  const version = "0.3.265";
+  const historyKey = releaseHistoryObjectKey(version);
+  const existing = manifestForVersion(version, "2026-10-18T00:00:00.000Z");
+  const current = manifestForVersion("0.3.264");
+  const { platform, objects, puts } = createR2MemoryPlatform(
+    new Map([
+      [historyKey, `${JSON.stringify(existing, null, 2)}\n`],
+      [
+        LOCAL_COMPONENTS_RELEASE_OBJECT_KEY,
+        `${JSON.stringify(current, null, 2)}\n`,
+      ],
+    ])
+  );
+  const conflicting = manifestForVersion(version, "2026-10-18T01:00:00.000Z");
+  assert.throws(
+    () => platform.writeRelease(conflicting),
+    new RegExp(
+      `${historyKey.replaceAll("/", "\\/")} already records a different publication`
+    )
+  );
+  assert.equal(
+    objects.get(LOCAL_COMPONENTS_RELEASE_OBJECT_KEY),
+    `${JSON.stringify(current, null, 2)}\n`
+  );
+  assert.deepEqual(puts, []);
+});
+
+test("writeRelease surfaces history read failures before changing the current manifest", () => {
+  const version = "0.3.265";
+  const historyKey = releaseHistoryObjectKey(version);
+  let getCalls = 0;
+  const spawn = (command, args) => {
+    if (command === "pnpm" && args.includes("object") && args.includes("get")) {
+      getCalls += 1;
+      const key = args[args.indexOf("get") + 1];
+      if (key.endsWith(historyKey)) {
+        return {
+          status: 1,
+          stdout: "",
+          stderr: "Authentication failed [code: 10002]",
+        };
+      }
+    }
+    return { status: 0, stdout: "", stderr: "" };
+  };
+  const platform = createReleasePlatform({
+    cwd: process.cwd(),
+    env: {},
+    bucket: "test-bucket",
+    spawn,
+  });
+  const manifest = manifestForVersion(version);
+  assert.throws(
+    () => platform.writeRelease(manifest),
+    HISTORY_READ_AUTH_FAILED
+  );
+  assert.equal(getCalls, 1);
+});
+
+test("seedManifest writes the per-version history copy when seeding recovery", () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "seed-manifest-"));
+  const manifest = manifestForVersion("0.3.264");
+  const manifestPath = path.join(directory, "manifest.json");
+  writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+  const { platform, objects, puts } = createR2MemoryPlatform();
+  try {
+    const seeded = seedManifest({
+      from: manifestPath,
+      platform,
+    });
+    assert.deepEqual(seeded, manifest);
+    assert.deepEqual(
+      JSON.parse(objects.get(releaseHistoryObjectKey("0.3.264"))),
+      manifest
+    );
+    assert.deepEqual(
+      JSON.parse(objects.get(LOCAL_COMPONENTS_RELEASE_OBJECT_KEY)),
+      manifest
+    );
+    assert.deepEqual(
+      puts.map(({ key }) => key),
+      [releaseHistoryObjectKey("0.3.264"), LOCAL_COMPONENTS_RELEASE_OBJECT_KEY]
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
   }
 });
 
