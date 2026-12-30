@@ -4834,7 +4834,9 @@ copy, and Project preferences. The existing session retains its own restrictions
 copy and access choices remain in place until the user selects Automatic.
 Claude's explicit project restriction requires a separate copy and its tooltip
 explains the container and network limits. Continuation and fork choices inherit
-their source settings and disable both controls. Shared Tooltips explain copy
+their source settings and disable both controls. Choosing a different folder
+for an existing session creates a fork, so the Folder menu is hidden during
+continuation when the Agent cannot fork. Shared Tooltips explain copy
 and permission effects without presenting a working folder as an access grant.
 
 The Project selector in Task detail supports zero or several associations and

@@ -4,6 +4,7 @@ import {
 } from "@openmeld/ui/components/dropdown-menu";
 import { FluidDropdownMenuContent } from "@openmeld/ui/fluid/dropdown-menu";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SpaceTimelineItem } from "#/lib/spaces/timeline";
 import {
@@ -76,17 +77,24 @@ describe("composer folder choice", () => {
 	});
 });
 
-function renderOptions(input: {
-	folders?: (typeof DEFAULT_FOLDER)[];
-	onChange: (choice: unknown) => void;
-}) {
+const resumeChoice = {
+	label: "Review upload",
+	selection: { mode: "resume", sourceWakeId: "wake-previous" },
+	targetProfileId: "agent",
+} as const;
+
+function renderOptions(
+	input: Pick<
+		ComponentProps<typeof SpaceComposerAgentOptions>,
+		"choice" | "folders" | "onChange" | "supportsFork"
+	>
+) {
 	render(
 		<DropdownMenu>
 			<DropdownMenuTrigger>Options</DropdownMenuTrigger>
 			<FluidDropdownMenuContent>
 				<SpaceComposerAgentOptions
-					{...(input.folders ? { folders: input.folders } : {})}
-					onChange={input.onChange}
+					{...input}
 					sources={[]}
 					supportsCurrentFolder
 					targetProfileId="agent"
@@ -100,7 +108,11 @@ function renderOptions(input: {
 describe("composer folder menu", () => {
 	it("lets the owner pick a folder by name", async () => {
 		const onChange = vi.fn();
-		renderOptions({ folders: [DEFAULT_FOLDER, OTHER_FOLDER], onChange });
+		renderOptions({
+			folders: [DEFAULT_FOLDER, OTHER_FOLDER],
+			onChange,
+			supportsFork: false,
+		});
 		fireEvent.click(await screen.findByRole("menuitem", { name: FOLDER_MENU }));
 		const items = await screen.findAllByRole("menuitemradio");
 		const website = items.find((item) => item.textContent === "website");
@@ -124,28 +136,25 @@ describe("composer folder menu", () => {
 		expect(screen.queryByRole("menuitem", { name: FOLDER_MENU })).toBeNull();
 	});
 
+	it("hides the folder menu when continuing a session that cannot fork", async () => {
+		renderOptions({
+			choice: resumeChoice,
+			folders: [DEFAULT_FOLDER, OTHER_FOLDER],
+			onChange: vi.fn(),
+			supportsFork: false,
+		});
+		await screen.findByText("Session");
+		expect(screen.queryByRole("menuitem", { name: FOLDER_MENU })).toBeNull();
+	});
+
 	it("continues an earlier session in another folder as a fork", async () => {
 		const onChange = vi.fn();
-		render(
-			<DropdownMenu>
-				<DropdownMenuTrigger>Options</DropdownMenuTrigger>
-				<FluidDropdownMenuContent>
-					<SpaceComposerAgentOptions
-						choice={{
-							label: "Review upload",
-							selection: { mode: "resume", sourceWakeId: "wake-previous" },
-							targetProfileId: "agent",
-						}}
-						folders={[DEFAULT_FOLDER, OTHER_FOLDER]}
-						onChange={onChange}
-						sources={[]}
-						supportsCurrentFolder
-						targetProfileId="agent"
-					/>
-				</FluidDropdownMenuContent>
-			</DropdownMenu>
-		);
-		fireEvent.click(screen.getByRole("button", { name: "Options" }));
+		renderOptions({
+			choice: resumeChoice,
+			folders: [DEFAULT_FOLDER, OTHER_FOLDER],
+			onChange,
+			supportsFork: true,
+		});
 		fireEvent.click(await screen.findByRole("menuitem", { name: FOLDER_MENU }));
 		const website = (await screen.findAllByRole("menuitemradio")).find(
 			(item) => item.textContent === "website"

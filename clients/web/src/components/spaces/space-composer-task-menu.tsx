@@ -272,6 +272,7 @@ export function SpaceComposerAgentOptions(input: {
 					}}
 					recorded={input.foldersRecorded === true}
 					selectedFolderId={selectedComposerFolderId(selection)}
+					supportsFork={input.supportsFork}
 				/>
 			</FluidDropdownMenuGroup>
 			{projectWorkOpen &&
@@ -372,9 +373,14 @@ function FolderMenu(input: {
 	onChoose: (folder: ComposerFolderOption) => void;
 	recorded: boolean;
 	selectedFolderId?: string;
+	supportsFork?: boolean;
 }) {
 	// One folder leaves nothing to choose; non-owners get no folders at all.
 	if (input.folders.length < 2) {
+		return null;
+	}
+	// Changing folders while continuing a session requires a history fork.
+	if (input.inheritsSession && input.supportsFork === false) {
 		return null;
 	}
 	const defaultFolder = input.folders.find((folder) => folder.isDefault);
