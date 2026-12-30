@@ -134,7 +134,7 @@ export function buildWranglerObjectPutArgs(input) {
     input.contentType,
     "--cache-control",
     input.cacheControl,
-    "--force",
+    ...(input.force === false ? [] : ["--force"]),
     "--remote",
   ];
 }

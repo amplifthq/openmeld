@@ -99,11 +99,13 @@ export function createPlatform({ cwd, env, bucket, spawn = spawnSync }) {
       rmSync(directory, { recursive: true, force: true });
     }
   };
-  const writeObject = (key, value) => {
+  const serializeReleaseManifest = (value) =>
+    `${JSON.stringify(value, null, 2)}\n`;
+  const writeObject = (key, value, { force = true } = {}) => {
     const directory = mkdtempSync(path.join(tmpdir(), "openmeld-cli-release-"));
     const file = path.join(directory, "object.json");
     try {
-      writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
+      writeFileSync(file, serializeReleaseManifest(value));
       run(
         "pnpm",
         buildWranglerObjectPutArgs({
@@ -112,6 +114,7 @@ export function createPlatform({ cwd, env, bucket, spawn = spawnSync }) {
           contentType: "application/json; charset=utf-8",
           filePath: file,
           objectKey: key,
+          force,
         })
       );
     } finally {
@@ -166,10 +169,22 @@ export function createPlatform({ cwd, env, bucket, spawn = spawnSync }) {
       }
     },
     writeRelease: (manifest) => {
-      writeObject(
-        releaseHistoryObjectKey(manifest.components.cli.packageVersion),
-        manifest
-      );
+      const version = manifest.components.cli.packageVersion;
+      const historyKey = releaseHistoryObjectKey(version);
+      const existing = readObject(historyKey);
+      const nextSerialized = serializeReleaseManifest(manifest);
+      if (existing) {
+        if (serializeReleaseManifest(existing) !== nextSerialized) {
+          const current = readObject(LOCAL_COMPONENTS_RELEASE_OBJECT_KEY);
+          if (current?.components?.cli?.packageVersion !== version) {
+            throw new Error(
+              `${historyKey} already records a different publication for CLI ${version}.`
+            );
+          }
+        }
+      } else {
+        writeObject(historyKey, manifest, { force: false });
+      }
       writeObject(LOCAL_COMPONENTS_RELEASE_OBJECT_KEY, manifest);
     },
     readNpmVersion,
