@@ -71,14 +71,18 @@ export async function keepsColleagueConversationOffBinding(input: {
   ) {
     return false;
   }
+  if (!(input.env.OPENMELD_POSTGRESQL && input.message.organizationId)) {
+    return true;
+  }
   const db = getPostgresDatabase(input.env);
-  if (!(db && input.message.organizationId)) {
+  const rootProfileId = readRequestChainRootProfileId(chain);
+  if (!rootProfileId) {
     return true;
   }
   return !(await readActiveRepresentedHumanSender({
     db,
     organizationId: input.message.organizationId,
-    profileId: readRequestChainRootProfileId(chain),
+    profileId: rootProfileId,
     userId: input.targetOwnerUserId,
   }));
 }

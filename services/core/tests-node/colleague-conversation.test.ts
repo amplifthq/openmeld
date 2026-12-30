@@ -16,7 +16,12 @@ vi.mock("../src/dispatch/application/accepted-dispatch-snapshot", () => ({
 const roots = vi.hoisted(() => ({ ownerProfileId: "felix-human" }));
 vi.mock("@openmeld/db/postgresql", async (original) => ({
   ...(await original<typeof import("@openmeld/db/postgresql")>()),
-  getPostgresDatabase: () => ({}),
+  getPostgresDatabase: (env: { OPENMELD_POSTGRESQL?: unknown }) => {
+    if (!env.OPENMELD_POSTGRESQL) {
+      throw new Error("OPENMELD_POSTGRESQL Hyperdrive binding is required");
+    }
+    return {};
+  },
 }));
 vi.mock("../src/remote-agent/application/turn-envelope", () => ({
   readActiveRepresentedHumanSender: async (input: { profileId: string }) =>
@@ -96,11 +101,12 @@ describe("Finalizing a Wake after the gate changed (§4.3)", () => {
     }) as unknown as OpenMeldDaemonDispatchQueueMessage;
   const finalize = (
     message: OpenMeldDaemonDispatchQueueMessage,
-    agentControllerRef = "builtin:opencode"
+    agentControllerRef = "builtin:opencode",
+    env = { OPENMELD_POSTGRESQL: {} } as never
   ) =>
     keepsColleagueConversationOffBinding({
       agentControllerRef,
-      env: {} as never,
+      env,
       message,
       targetOwnerUserId: "felix",
     });
@@ -114,6 +120,25 @@ describe("Finalizing a Wake after the gate changed (§4.3)", () => {
       await expect(
         finalize(chained("tali-human"), "builtin:codex")
       ).resolves.toBe(false);
+    } finally {
+      feature.enforced = true;
+    }
+  });
+
+  it("keeps the conversation off the Binding when the database binding is absent", async () => {
+    feature.enforced = false;
+    try {
+      await expect(
+        keepsColleagueConversationOffBinding({
+          agentControllerRef: "builtin:opencode",
+          env: {} as never,
+          message: {
+            organizationId: "org-1",
+            requestChain: [{ kind: "human", profileId: "tali-human" }],
+          } as unknown as OpenMeldDaemonDispatchQueueMessage,
+          targetOwnerUserId: "felix",
+        })
+      ).resolves.toBe(true);
     } finally {
       feature.enforced = true;
     }
